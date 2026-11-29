@@ -103,3 +103,20 @@ CC BY / BY-SA licenses require attribution if this project is distributed; BY-SA
 | trigger_2 | Wikimedia Commons | CC BY 2.0 | Mike Prince from Bangalore | https://commons.wikimedia.org/wiki/File:Lagoon_Triggerfish_(Rhinecanthus_aculeatus)_(5799666661).jpg |
 | yellowtang_0 | Wikimedia Commons | CC BY-SA 3.0 | Luc Viatour | https://commons.wikimedia.org/wiki/File:Zebrasoma_flavescens_Luc_Viatour.jpg |
 | yellowtang_22 | Wikimedia Commons | CC BY 3.0 | User:Amada44 | https://commons.wikimedia.org/wiki/File:Zebrasoma_flavescens_001.jpg |
+
+## Surface textures
+
+Rock, sand, pebble, wood and rust textures are from [ambientCG](https://ambientcg.com) (CC0, public domain), pre-lit by tools/bake_textures.py.
+
+| Texture | ambientCG asset |
+|---|---|
+| rock_a | [Rock062](https://ambientcg.com/view?id=Rock062) |
+| rock_b | [Rock060](https://ambientcg.com/view?id=Rock060) |
+| pebbles_a | [Gravel022](https://ambientcg.com/view?id=Gravel022) |
+| pebbles_b | [Rocks022](https://ambientcg.com/view?id=Rocks022) |
+| rubble | [Gravel026](https://ambientcg.com/view?id=Gravel026) |
+| sand_a | [Ground097](https://ambientcg.com/view?id=Ground097) |
+| sand_b | [Ground093A](https://ambientcg.com/view?id=Ground093A) |
+| wood_a | [Planks023A](https://ambientcg.com/view?id=Planks023A) |
+| wood_b | [Planks037A](https://ambientcg.com/view?id=Planks037A) |
+| rust_a | [Rust009](https://ambientcg.com/view?id=Rust009) |

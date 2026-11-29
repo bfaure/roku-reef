@@ -23,4 +23,9 @@ with open('CREDITS.md','w') as f:
     f.write('CC BY / BY-SA licenses require attribution if this project is distributed; BY-SA derivatives must keep the same license.\n\n')
     f.write('| Source id | From | License | Author / attribution | Original |\n|---|---|---|---|---|\n')
     for s,frm,lic,a,url in rows: f.write(f'| {s} | {frm} | {lic} | {a.replace("|","/")} | {url} |\n')
+    # surface textures (rock, sand, wood, rust): ambientCG, CC0, no attribution required but listed for provenance
+    tex=json.loads(open('poc/assets/tex/tex.js').read().split('=',1)[1].rstrip().rstrip(';'))
+    f.write('\n## Surface textures\n\nRock, sand, pebble, wood and rust textures are from [ambientCG](https://ambientcg.com) (CC0, public domain), pre-lit by tools/bake_textures.py.\n\n')
+    f.write('| Texture | ambientCG asset |\n|---|---|\n')
+    for k,v in tex.items(): f.write(f"| {k} | [{v['src']}](https://ambientcg.com/view?id={v['src']}) |\n")
 print(len(rows),'credits written')
