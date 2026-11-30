@@ -23,7 +23,9 @@ PY
 fi
 rm -f /tmp/roku-reef.zip; (cd "$BUILD" && zip -q -r -9 /tmp/roku-reef.zip . -x "*.DS_Store"); echo "$MODE package: $(du -h /tmp/roku-reef.zip | cut -f1)"
 curl -s --max-time 120 --user "rokudev:$ROKU_PASS" --digest -F "mysubmit=Delete" -F "archive=" "http://$ROKU_IP/plugin_install" > /dev/null || true
-curl -s --max-time 900 --user "rokudev:$ROKU_PASS" --digest -F "mysubmit=Install" -F "archive=@/tmp/roku-reef.zip" "http://$ROKU_IP/plugin_install" \
-  | grep -o '"text":"[^"]*"' | sed 's/"text":/  /'
+# (a ~40 MB upload over Wi-Fi can take several minutes; say so if it fails instead of exiting silently)
+RESP=$(curl -s --max-time 900 --user "rokudev:$ROKU_PASS" --digest -F "mysubmit=Install" -F "archive=@/tmp/roku-reef.zip" "http://$ROKU_IP/plugin_install" || true)
+echo "$RESP" | grep -o '"text":"[^"]*"' | sed 's/"text":/  /' || true
+if ! echo "$RESP" | grep -q "Install Success"; then echo "INSTALL FAILED (no 'Install Success' from the TV; run it again)" >&2; exit 1; fi
 if [[ $MODE == app ]]; then curl -s -d '' "http://$ROKU_IP:8060/launch/dev" > /dev/null && echo "launched (debug console: nc $ROKU_IP 8085)"
 else echo "installed as a screensaver: Settings > Theme > Screensavers > Roku Reef (debug console: nc $ROKU_IP 8085)"; fi
