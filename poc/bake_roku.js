@@ -143,6 +143,13 @@ function rkJelly(key,N){if(!FXI[key])return null;const j=new Jelly(BANDS[2],0,0)
 function rkFx(){const fx={};
   rkPNG('bubble.png',BUB||(BUB=bubbleSprite()));fx.bubble={uri:'bubble.png',w:64};
   rkPNG('ray.png',RAY);fx.ray={uri:'ray.png',w:256,h:1024};
+  // caustics: the browser's rippling light net (two copies drifting apart shimmer where they cross), as one texture that
+  // tiles horizontally every 512 px. It fades in from the top (open water above the reef stays clear), is strongest on
+  // the upper reef and weaker toward the sand, like light that has come through more water
+  // (the fade-in at the top is kept short: on this fill-rate-bound TV every transparent pixel of a layer still costs)
+  {const C=mk(1024,640),x=C.getContext('2d');for(const[cx,cy]of[[0,0],[512,0],[0,512],[512,512]])x.drawImage(caustic,cx,cy);
+   const g=x.createLinearGradient(0,0,0,640);g.addColorStop(0,'rgba(0,0,0,0)');g.addColorStop(.18,'rgba(0,0,0,1)');g.addColorStop(.6,'rgba(0,0,0,.8)');g.addColorStop(1,'rgba(0,0,0,.4)');
+   x.globalCompositeOperation='destination-in';x.fillStyle=g;x.fillRect(0,0,1024,640);rkPNG('caustic.png',C);fx.caustic={uri:'caustic.png',w:1024,h:640,period:512};C.width=0;}
   // surface shimmer strip: tileable horizontally every 1024 px, fading out downward
   {const S=mk(1024,140),x=S.getContext('2d'),pat=x.createPattern(causticSoft,'repeat');for(const[kx,ky,al]of[[1,.3,.8],[2,.22,.6]]){x.save();x.globalAlpha=al;x.scale(kx,ky);x.fillStyle=pat;x.fillRect(0,0,1024/kx,140/ky);x.restore();}
    x.globalAlpha=1;x.globalCompositeOperation='destination-in';const g=x.createLinearGradient(0,0,0,140);g.addColorStop(0,'rgba(0,0,0,.9)');g.addColorStop(.35,'rgba(0,0,0,.45)');g.addColorStop(1,'rgba(0,0,0,0)');x.fillStyle=g;x.fillRect(0,0,1024,140);
@@ -181,7 +188,7 @@ function bakeRoku(){try{
   // the Roku's share of the look preset (poc/index.html LOOKS): which solo species, how big, how many fish, camera, vignette
   const RL={reef:{solo:null,soloScale:1.15,vignette:true,panSpeed:1,column:false,depth:0,
       pop:{near:{school:[9,12],cloud:[5,7],solo:5,soloSz:[.82,1.15]},mid:{school:[8,11],cloud:[0,0],solo:5,soloSz:[.82,1.15]}}},
-    clear:{solo:['queenangel','idol','bluetang','yellowtang','butterfly'],soloScale:1.7,vignette:false,panSpeed:.4,column:true,depth:.17,
+    clear:{solo:['queenangel','idol','bluetang','yellowtang','butterfly'],soloScale:1.7,vignette:false,panSpeed:.4,column:true,depth:.17,caustics:true,
       pop:{near:{school:[6,8],cloud:[4,6],solo:4,soloSz:[1.15,1.4]},mid:{school:[5,7],cloud:[0,0],solo:2,soloSz:[1,1.2]}}}}[LOOK.name];
   meta.look=Object.assign({name:LOOK.name},RL);
   const species=[...new Set([...(RL.solo||Object.keys(SOLO_W)),'gramma','clown','anthias','chromis','shark'])].filter(k=>!['grouper','trigger','parrot','lion'].includes(k));

@@ -16,6 +16,9 @@ sub init()
   m.top.backgroundURI = ""
   m.top.backgroundColor = m.colors.cover
   m.top.findNode("bg").color = m.colors.water
+  ' the far water layer always covers the whole screen (its width allows for the full camera pan), so the background
+  ' rectangle under it would only cost a full-screen fill every frame (this TV is fill-rate bound)
+  m.top.findNode("bg").visible = false
   ' look preset from the bake (poc/bake_roku.js RL): fish counts & sizes, camera speed, vignette, bubble column, depth wander.
   ' Without one, the original reef look's numbers.
   m.look = {name: "reef", vignette: true, panSpeed: 1.0, column: false, depth: 0.0, pop: {near: {school: [9, 12], cloud: [5, 7], solo: 5, soloSz: [0.82, 1.15]}, mid: {school: [8, 11], cloud: [0, 0], solo: 5, soloSz: [0.82, 1.15]}}}
@@ -271,6 +274,28 @@ sub buildStatic()
     end if
     m.bands.Push(b)
   end for
+  ' caustics (clear look): the light net from the waves, two copies of one texture drifting apart so they shimmer where
+  ' they cross. Above the near reef & its fish, below the foreground. No masking on Roku, so the texture itself fades
+  ' out toward the top and the layers sit low, over the reef and sand rather than the open water.
+  m.caus = invalid
+  if m.look.DoesExist("caustics") and fx.DoesExist("caustic")
+    if m.look.caustics
+      m.caus = []
+      cg = w.createChild("Group")
+      for each c in [{k: 0.78, vx: 11.0, a: 0.2, wa: 7.0, wf: 0.21, ph: 0.0, low: 0.98}, {k: 0.6, vx: -8.0, a: 0.17, wa: 6.0, wf: 0.29, ph: 2.0, low: 0.98}]
+        L = {w: fx.caustic.w * c.k, per: fx.caustic.period * c.k, vx: c.vx, a: c.a, wa: c.wa, wf: c.wf, ph: c.ph, ps: []}
+        L.y0 = m.H - fx.caustic.h * c.k * c.low
+        n = Int(m.W / L.w) + 2
+        for i = 1 to n
+          p = cg.createChild("Poster")
+          p.uri = img(fx.caustic.uri) : p.width = L.w : p.height = fx.caustic.h * c.k : p.opacity = c.a
+          m.wait.Push(p)
+          L.ps.Push(p)
+        end for
+        m.caus.Push(L)
+      end for
+    end if
+  end if
   m.fgG = w.createChild("Group")
   ' surface shimmer (tileable every 1024 px)
   m.surfG = w.createChild("Group")
@@ -1155,6 +1180,23 @@ sub onTick()
   m.fadeR.visible = m.fade > 0.003
   ' parallax
   m.farG.translation = [-camLeft(m.farPar), 0]
+  if m.caus <> invalid
+    cN = camLeft(1.0)
+    for each L in m.caus
+      v = cN + T * L.vx : off = v - Int(v / L.per) * L.per
+      yy = L.y0 + Sin(T * L.wf + L.ph) * L.wa
+      for i = 0 to L.ps.Count() - 1
+        L.ps[i].translation = [i * L.w - off, yy]
+      end for
+      ' brighter when the sun is out (every 6th tick: each field set costs render-thread time)
+      if m.ticks mod 6 = 0
+        op = L.a * (0.45 + 0.55 * m.SUN * m.SUN)
+        for each p in L.ps
+          p.opacity = op
+        end for
+      end if
+    end for
+  end if
   m.fgG.translation = [m.fg.x0 - m.camx * m.fg.par, m.fg.y]
   nFish = 0
   for each b in m.bands

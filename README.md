@@ -153,6 +153,7 @@ The Roku app lives in `roku/`. It is a SceneGraph/BrightScript port of the proto
 - no darkened screen edges
 - fewer fish: 5 larger solo species that drift nearer and further, and small schools
 - a slower camera pan and a steady bubble column
+- caustics: two copies of a rippling light pattern drift across the lower reef, sand and fish, shimmering where they cross
 
 To go back to the original deep-reef look, run `LOOK=reef python3 tools/bake_roku.py` and redeploy. The TV reads everything from `meta.look`, and nothing else changes.
 
