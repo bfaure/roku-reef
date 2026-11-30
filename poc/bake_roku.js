@@ -57,12 +57,12 @@ function rkVariant(vi){const v={bands:{}};
   for(const b of BANDS){const meta={par:b.par,scale:b.scale,fog:b.fog,width:b.width};
     if(b.name=='far'){const F=mk(b.width,H),x=F.getContext('2d');x.fillStyle=waterGrad(x);x.fillRect(0,0,b.width,H);
       const sg=x.createRadialGradient(b.width*.5,-H*.1,10,b.width*.5,-H*.1,H*.9);sg.addColorStop(0,'rgba(220,250,255,.2)');sg.addColorStop(1,'rgba(220,250,255,0)');x.fillStyle=sg;x.fillRect(0,0,b.width,H);
-      x.drawImage(b.reef,0,0);const half=mk(Math.ceil(b.width/2),H/2);half.getContext('2d').drawImage(F,0,0,half.width,half.height);
+      if(!b.noReef)x.drawImage(b.reef,0,0);const half=mk(Math.ceil(b.width/2),H/2);half.getContext('2d').drawImage(F,0,0,half.width,half.height);
       // split in two so neither half exceeds 2048 px
       const hw=Math.ceil(half.width/2);meta.tiles=[];for(let i=0;i<2;i++){const t=mk(Math.min(hw,half.width-i*hw),half.height);t.getContext('2d').drawImage(half,i*hw,0,t.width,t.height,0,0,t.width,t.height);
         const name=`v${vi}_far_${i}.jpg`;rkJPG(name,t,.88);meta.tiles.push({uri:name,x:i*hw*2,y:0,w:t.width*2,h:H});t.width=0;}
       F.width=half.width=0;}
-    else{let L=rkBandLayer(b),rs=1;if(b.name=='mid'){rs=.75;const S=mk(Math.ceil(L.width*rs),Math.ceil(H*rs));S.getContext('2d').drawImage(L,0,0,S.width,S.height);L.width=0;L=S;}
+    else{let L=rkBandLayer(b),rs=1;if(b.name=='mid'&&LOOK.name!='clear'){rs=.75;const S=mk(Math.ceil(L.width*rs),Math.ceil(H*rs));S.getContext('2d').drawImage(L,0,0,S.width,S.height);L.width=0;L=S;}
       meta.tiles=rkTiles(`v${vi}_${b.name}`,L).map(t=>({uri:t.uri,x:t.x/rs,y:t.y/rs,w:t.w/rs,h:t.h/rs}));L.width=0;
       meta.sway=rkSway(vi,b);meta.eels=rkEels(vi,b);
       meta.glints=(b.eggs||[]).flatMap(e=>(e.glints||[]).map(g=>[Math.round(g.x),Math.round(g.y)]));
@@ -85,9 +85,9 @@ function rkVariant(vi){const v={bands:{}};
 // TILT rad) get transparent gaps wide enough that a neighbour never shows inside that box. Each cell is cropped tight
 // to the union of its block's frames; ax/ay is where the fish's centre sits in the cell.
 const RK_TILT=.3;
-function rkFishSheet(sp,vkey){const f=new Fish(BANDS[2],sp,{x:0,y:0,dir:1,sz:1});f.asset=Object.assign({key:vkey},FISH_ASSETS[vkey]);
+function rkFishSheet(sp,vkey,scale){const f=new Fish(BANDS[2],sp,{x:0,y:0,dir:1,sz:1});f.asset=Object.assign({key:vkey},FISH_ASSETS[vkey]);
   const fk=Object.keys(window.FRONT_ASSETS||{}).filter(k=>FRONT_ASSETS[k].side==vkey&&FRONT[k]);f.front=fk[0]||null;
-  const shark=sp=='shark',sc=shark?.72:1.15,base=PHOTO_LEN[sp]||SPECS[sp].len;f.L=base*sc;f.zd=0;f.pitch=0;f.prS=0;f.flash=0;
+  const shark=sp=='shark',sc=shark?.72:(scale||1.15),base=PHOTO_LEN[sp]||SPECS[sp].len;f.L=base*sc;f.zd=0;f.pitch=0;f.prS=0;f.flash=0;
   const a=f.asset,ar=a.h/a.w,BW=Math.ceil(f.L*1.5),BH=Math.ceil(f.L*Math.max(ar*2.2,.6)),nS=shark?10:12,nT=shark?0:16;
   // render every frame into a big box, centre at (BW/2,BH/2)
   const draw=(i)=>{const c=mk(BW,BH),x=c.getContext('2d');if(i<nS){f.turnT=-1;f.dir=1;f.phase=i/nS*TAU;f.ampS=.8;}else{const k=(i-nS+.5)/nT;f.turnT=k;f.dir=1;f.phase=k*TAU*.7;f.ampS=.6;}
@@ -178,9 +178,15 @@ function bakeRoku(){try{
         ix.fillStyle='#e8f8ff';ix.font=`600 ${Math.round(h*.13)}px Helvetica, Arial, sans-serif`;ix.textAlign='center';ix.fillText('Roku Reef',w/2,h*.92);rkPNG(n,I);}}});
   // one photo variant per species (texture memory on small Rokus is the limit)
   // the largest sheets (grouper, triggerfish, parrotfish, lionfish) are left out on the Roku: texture memory is the limit
-  const species=[...new Set([...Object.keys(SOLO_W),'clown','anthias','chromis','shark'])].filter(k=>!['grouper','trigger','parrot','lion'].includes(k));
-  for(const sp of species){const ph=(PHOTO[sp]||[]).filter(k=>IMG[k]);if(!ph.length)continue;meta.fish[sp]=rkFishSheet(sp,ph[0]);}
-  meta.solo=Object.fromEntries(Object.entries(SOLO_W).filter(([k])=>meta.fish[k]));
+  // the Roku's share of the look preset (poc/index.html LOOKS): which solo species, how big, how many fish, camera, vignette
+  const RL={reef:{solo:null,soloScale:1.15,vignette:true,panSpeed:1,column:false,depth:0,
+      pop:{near:{school:[9,12],cloud:[5,7],solo:5,soloSz:[.82,1.15]},mid:{school:[8,11],cloud:[0,0],solo:5,soloSz:[.82,1.15]}}},
+    clear:{solo:['queenangel','idol','bluetang','yellowtang','butterfly'],soloScale:1.7,vignette:false,panSpeed:.4,column:true,depth:.17,
+      pop:{near:{school:[6,8],cloud:[4,6],solo:4,soloSz:[1.15,1.4]},mid:{school:[5,7],cloud:[0,0],solo:2,soloSz:[1,1.2]}}}}[LOOK.name];
+  meta.look=Object.assign({name:LOOK.name},RL);
+  const species=[...new Set([...(RL.solo||Object.keys(SOLO_W)),'gramma','clown','anthias','chromis','shark'])].filter(k=>!['grouper','trigger','parrot','lion'].includes(k));
+  for(const sp of species){const ph=(PHOTO[sp]||[]).filter(k=>IMG[k]);if(!ph.length)continue;meta.fish[sp]=rkFishSheet(sp,ph[0],RL.solo&&RL.solo.includes(sp)?RL.soloScale:1.15);}
+  meta.solo=Object.fromEntries(Object.entries(SOLO_W).filter(([k])=>meta.fish[k]&&(!RL.solo||RL.solo.includes(k))));
   for(const[k,L,N]of[['turtle_a',300,12],['turtle_b',300,12],['manta_a',400,12],['ray_a',320,12]]){const g=rkGlider(k,L,N);if(g)meta.gliders[k]=g;}
   for(const k of['jelly_moon','jelly_gold']){const j=rkJelly(k,12);if(j)meta.jellies[k]=j;}
   rkCrawlerShadow();meta.crawlers={};for(const k of['crab_a','crab_b','hermit_a','lobster_a','shrimp_a']){const c=rkCrawler(k);if(c)meta.crawlers[k]=c;}

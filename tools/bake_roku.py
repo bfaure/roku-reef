@@ -1,11 +1,13 @@
 # bake_roku.py: render the Roku app's images with the browser prototype's own renderer.
 # Serves poc/ on :8766, opens poc/index.html?bake=roku&seeds=... in headless Chrome; the page (poc/bake_roku.js)
 # POSTs each image / the metadata back here and they're written into roku/images/.
-#   python3 tools/bake_roku.py [seed1,seed2,...]
+#   python3 tools/bake_roku.py [seed1,seed2,...]        (LOOK=reef python3 tools/bake_roku.py for the original look)
 import http.server, socketserver, threading, subprocess, sys, os, base64, urllib.parse, shutil, time
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 POC = os.path.join(ROOT, 'poc'); OUT = os.path.join(ROOT, 'roku', 'images')
 SEEDS = sys.argv[1] if len(sys.argv) > 1 else '6797,81645'  # together these show all eight easter eggs
+# look preset (poc/index.html LOOKS): clear = open water, crisp, bigger fish (default); reef = the original deep-reef look
+LOOK = os.environ.get('LOOK', 'clear')
 CHROME = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
 done = threading.Event(); saved = []
 
@@ -32,7 +34,7 @@ srv = socketserver.ThreadingTCPServer(('127.0.0.1', 8766), H); threading.Thread(
 prof = '/tmp/bake_roku_chrome'; shutil.rmtree(prof, ignore_errors=True)
 t0 = time.time()
 ch = subprocess.Popen([CHROME, '--headless=new', '--disable-gpu', '--window-size=1920,1080', f'--user-data-dir={prof}',
-                       f'http://127.0.0.1:8766/index.html?bake=roku&seeds={SEEDS}'+os.environ.get('BAKE_EXTRA',''), '--remote-debugging-port=0'],
+                       f'http://127.0.0.1:8766/index.html?bake=roku&seeds={SEEDS}&look={LOOK}'+os.environ.get('BAKE_EXTRA',''), '--remote-debugging-port=0'],
                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 ok = done.wait(1800); ch.kill(); srv.shutdown()
 tot = sum(n for _, n in saved)

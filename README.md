@@ -49,6 +49,7 @@ The scene renders at 1920×1080 and scales to fit the window. Go full screen (�
 | `?day=2400` | seconds per day-light cycle (default 40 min) |
 | `?eggs=chest,bottle` | force specific easter eggs into the near reef (`all`, or any of `chest bottle anchor cannon amphora wheel helmet wreck`) |
 | `?cam=750` | freeze the camera pan at this offset (0–1500), useful with `?t=` snapshots |
+| `?look=clear` | the clear look (open water, crisp reef, fewer & bigger corals and fish); default `reef` is the original deep-reef look. Presets live in `LOOKS` in `poc/index.html` |
 
 Debug and test modes (for development): `?t=30` renders one frame after 30 simulated seconds (add `&spawn=1` to force a turtle, ray, jellies and octopus, or `&shark=25` to set when the shark arrives). The others are `?film=<species>[&turn=1][&peck=1]` (filmstrip of one fish), `?swimtest`, `?turntest=yellowtang,lion`, `?pitchtest`, `?raytest`, `?rigtest`, `?crawltest`, `?octotest`, `?eeltest&ext=.6`, `?eggtest` (every easter-egg prop on a plain backdrop), `?jellytest` (jelly pulse phases), `?sharklog`, `?bench` (per-stage cost; serve over http) and `?fpsprof` (real-fps sweep that toggles each feature).
 
@@ -128,6 +129,16 @@ The Roku app lives in `roku/`. It is a SceneGraph/BrightScript port of the proto
 - bubbles, including air escaping from the chest and helmet
 - god rays, surface shimmer, marine snow, day and cloud light changes
 - parallax panning, and a fade to the other reef every 20 minutes
+
+**Look:** the TV build uses the **clear** look by default, modelled on Roku's bright Aquatic Life aquarium. The changes:
+- no distant reef layer, and a lower reef line, so the top of the screen is open water
+- the middle reef layer stays full resolution, with little haze
+- bigger, more widely spaced crest corals, and brighter water and sand
+- no darkened screen edges
+- fewer fish: 5 larger solo species that drift nearer and further, and small schools
+- a slower camera pan and a steady bubble column
+
+To go back to the original deep-reef look, run `LOOK=reef python3 tools/bake_roku.py` and redeploy. The TV reads everything from `meta.look`, and nothing else changes.
 
 The world is baked at 1.25x zoom (`?zoom=` in the bake), so corals and creatures are larger and natively sharp. Every baked image also gets a warmer colour grade (`?warm=`, default 1; 0 keeps the browser's look), which takes the blue cast off the reef and turns the open water teal. The splash screen, the load cover and the Scene background share one colour, so start-up goes straight from the splash to the reef fading in. Measured on a TCL 65S425 (an entry-level Roku TV), it runs steadily at 30 updates per second, with about 9 ms of script time per update, about 48 fish and about 70 MB of the TV's 84 MB texture memory. Drawing the layered reef alone takes about 22 ms per frame on that TV, so 60 Hz isn't reachable; a steady 30 looks smoother than an uneven 35-40.
 

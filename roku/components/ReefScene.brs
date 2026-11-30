@@ -16,6 +16,12 @@ sub init()
   m.top.backgroundURI = ""
   m.top.backgroundColor = m.colors.cover
   m.top.findNode("bg").color = m.colors.water
+  ' look preset from the bake (poc/bake_roku.js RL): fish counts & sizes, camera speed, vignette, bubble column, depth wander.
+  ' Without one, the original reef look's numbers.
+  m.look = {name: "reef", vignette: true, panSpeed: 1.0, column: false, depth: 0.0, pop: {near: {school: [9, 12], cloud: [5, 7], solo: 5, soloSz: [0.82, 1.15]}, mid: {school: [8, 11], cloud: [0, 0], solo: 5, soloSz: [0.82, 1.15]}}}
+  if m.meta.DoesExist("look") then m.look = m.meta.look
+  ' fish further away (depth wander) are seen through more water: a little dimmer
+  m.depthTint = ["0xD2DCE0FF", "0xE4EAEDFF", "0xF2F5F6FF", "0xFFFFFFFF"]
   m.T = 0.0 : m.camx = m.PAN / 2 : m.SURGE = 0.0 : m.SUN = 1.0 : m.DAY = 1.0
   m.regenEvery = 1200.0 : m.regenAge = 0.0
   ' the scene starts covered (same colour as the splash) and only fades in once every image it shows has loaded,
@@ -287,8 +293,9 @@ sub buildStatic()
     if big then p.opacity = rr(0.08, 0.16) else p.opacity = rr(0.15, 0.45)
     m.motes.Push({x: rr(0, 1920), y: rr(0, 1080), z: z, vx: rr(-3, 3), vy: rr(-2, 4), p: p})
   end for
-  ' vignette: edge bands only
-  for each vg in fx.vignette
+  ' vignette: edge bands only (none in the clear look)
+  vgs = fx.vignette : if not m.look.vignette then vgs = []
+  for each vg in vgs
     p = w.createChild("Poster")
     p.uri = img(vg.uri) : p.width = vg.w : p.height = vg.h : p.translation = [vg.x, vg.y]
     m.wait.Push(p)
@@ -389,22 +396,32 @@ end sub
 
 sub populate(b as object, bm as object)
   s = b.scale
+  pp = m.look.pop[b.name]
   ' a school in open water
   if b.name = "near"
     if Rnd(0) < 0.5 then k = "anthias" else k = "chromis"
-    newSchool(b, k, Int(rr(9, 12)), rr(300, b.width - 300), rr(m.H * 0.2, m.H * 0.45), invalid)
   else
-    newSchool(b, "anthias", Int(rr(8, 11)), rr(300, b.width - 300), rr(m.H * 0.2, m.H * 0.45), invalid)
+    k = "anthias"
   end if
+  newSchool(b, k, Int(rr(pp.school[0], pp.school[1] + 0.99)), rr(300, b.width - 300), rr(m.H * 0.2, m.H * 0.45), invalid)
   ' a damselfish cloud hovering over a coral head
-  x = rr(400, b.width - 400)
-  newSchool(b, "chromis", Int(rr(5, 7)), x, topAt(b, x) - 50 * s, [x, topAt(b, x)])
-  ' solitary reef fish
-  nSolo = 5
-  for i = 1 to nSolo
+  if pp.cloud[1] > 0
+    x = rr(400, b.width - 400)
+    newSchool(b, "chromis", Int(rr(pp.cloud[0], pp.cloud[1] + 0.99)), x, topAt(b, x) - 50 * s, [x, topAt(b, x)])
+  end if
+  ' solitary reef fish (in the clear look fewer, bigger, and wandering nearer & further: depth)
+  for i = 1 to pp.solo
     x = rr(100, b.width - 100)
-    newFish(b, wpick(m.meta.solo), x, rr(m.H * 0.15, topAt(b, x) - 60 * s), {})
+    f = newFish(b, wpick(m.meta.solo), x, rr(m.H * 0.15, topAt(b, x) - 60 * s), {sz: rr(pp.soloSz[0], pp.soloSz[1])})
+    if f <> invalid and m.look.depth > 0 and b.blend = invalid
+      f.zA = m.look.depth * rr(0.7, 1.0) : f.zF = m.TAU / rr(25, 45) : f.zP = rr(0, 6.28) : f.zk = 1.0 : f.zt = 3
+    end if
   end for
+  ' a steady stream of bubbles from a vent in the reef (clear look)
+  if m.look.column and b.name = "near"
+    x = rr(m.W * 0.3, b.width - m.W * 0.3)
+    b.emit.Push({x: x, y: topAt(b, x) + 10 * s, t: 0.0, on: 0.0, acc: 0.0, burst: [600.0, 900.0], gap: [0.5, 1.0], rate: [0.12, 0.3]})
+  end if
   ' clownfish pairs in the anemones
   for each a in bm.anem
     for i = 0 to 1
@@ -676,6 +693,15 @@ sub drawFish(f as object, camL as float)
   if Abs(rot - s.rot) > 0.01
     s.rot = rot
     s.g.rotation = rot
+  end if
+  if f.DoesExist("zA")
+    z = 1 + f.zA * Sin(m.T * f.zF + f.zP)
+    if Abs(z - f.zk) > 0.004
+      f.zk = z : s.g.scale = [f.k * z, f.k * z]
+      t = Int((z - (1 - f.zA)) / (2 * f.zA) * 4) : if t < 0 then t = 0
+      if t > 3 then t = 3
+      if t <> f.zt then f.zt = t : s.p.blendColor = m.depthTint[t]
+    end if
   end if
   s.g.translation = [f.x - s.ax, f.y - s.ay]
 end sub
@@ -1044,7 +1070,7 @@ sub updBubbles(b as object, dt as float, camL as float)
     if e.on > 0
       e.on = e.on - dt : e.acc = e.acc - dt
       if e.acc < 0 and Abs(e.x - camL - m.W / 2) < m.W
-        e.acc = rr(0.04, 0.18)
+        if e.DoesExist("rate") then e.acc = rr(e.rate[0], e.rate[1]) else e.acc = rr(0.04, 0.18)
         if b.pool.Count() > 0 then p = b.pool.Pop() else p = b.life.createChild("Poster") : p.uri = img(m.meta.fx.bubble.uri)
         ' size & place it before it's shown: a fresh Poster would otherwise draw at the sprite's native 64 px
         ' (or a reused one at its old size) until the next resize tick
@@ -1092,7 +1118,8 @@ sub onTick()
   sg = 1 : if c < 0 then sg = -1
   m.SUN = cl(0.78 + 0.22 * sg * (Abs(c) ^ 0.6) * 1.3, 0.4, 1)
   m.DAY = 0.5 + 0.5 * Cos(T * m.TAU / 2400)
-  u = 0.7 * Sin(T * m.TAU / 160 + 1.3) + 0.3 * Sin(T * m.TAU / 71 + 0.4)
+  Tp = T * m.look.panSpeed
+  u = 0.7 * Sin(Tp * m.TAU / 160 + 1.3) + 0.3 * Sin(Tp * m.TAU / 71 + 0.4)
   m.camx = m.PAN / 2 + m.PAN / 2 * u
   ' reef change: fade out, swap variant, fade in
   m.regenAge = m.regenAge + dt
