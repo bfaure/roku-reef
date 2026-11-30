@@ -286,7 +286,10 @@ function bakeWreck(s){const L=1400*s,Hh=L*.36,pad=L*.06,W2=Math.ceil(L+pad*2),H2
 
 // ---------- planting into the reef canvas
 function sandMound(c,b,cx,by,mw,mh,s){if(!b.sandLT)return;const pad=Math.ceil(6*s)+4,W2=Math.ceil(mw*2+pad*2),H2=Math.ceil(mh*1.7+pad*2),m=scr('eggMound',W2,H2),x=m.getContext('2d');
-  const ox=cx-W2/2,oy=by-mh*1.25-pad;x.save();x.translate(-ox,-oy);x.translate(0,b.sandB0-60*s);x.scale(s*.6,s*.3);x.fillStyle=x.createPattern(b.sandLT,'repeat');x.fillRect((ox)/(s*.6)-10,(oy-b.sandB0+60*s)/(s*.3)-10,W2/(s*.6)+20,H2/(s*.3)+20);x.restore();
+  const ox=cx-W2/2,oy=by-mh*1.25-pad;x.save();x.translate(-ox,-oy);const k=b.sandK||1;x.translate(0,b.sandB0-60*s);x.scale(s*.6*k,s*.3*k);x.fillStyle=x.createPattern(b.sandLT,'repeat');x.fillRect((ox)/(s*.6*k)-10,(oy-b.sandB0+60*s)/(s*.3*k)-10,W2/(s*.6*k)+20,H2/(s*.3*k)+20);x.restore();
+  // clear look: the same paler sand as the bed around it (the canvas is fully covered by the pattern at this point)
+  if(typeof LOOK!='undefined'&&LOOK.sand){x.globalCompositeOperation='saturation';x.fillStyle=`rgba(128,128,128,${LOOK.sand.desat})`;x.fillRect(0,0,W2,H2);
+    if(LOOK.sandLift){x.globalCompositeOperation='screen';x.fillStyle=`rgba(255,246,228,${LOOK.sandLift*.8})`;x.fillRect(0,0,W2,H2);}x.globalCompositeOperation='source-over';}
   const sg=x.createLinearGradient(0,b.sandB0-60*s-oy,0,H-oy);sg.addColorStop(0,'rgba(10,60,90,.6)');sg.addColorStop(.3,'rgba(10,60,90,.18)');sg.addColorStop(1,'rgba(10,35,50,.3)');x.fillStyle=sg;x.fillRect(0,0,W2,H2);
   const lit=x.createLinearGradient(0,by-mh-oy,0,by-oy);lit.addColorStop(0,'rgba(225,240,240,.14)');lit.addColorStop(1,'rgba(0,10,18,.1)');x.fillStyle=lit;x.fillRect(0,0,W2,H2);
   // mask: a low drift banked against the object, irregular crest, feathered edges

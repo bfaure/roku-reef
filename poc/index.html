@@ -53,6 +53,14 @@ function makeCaustic(sz,n){const c=mk(sz,sz),x=c.getContext('2d'),img=x.createIm
   x.putImageData(img,0,0);const o=mk(sz,sz),ox=o.getContext('2d');ox.filter='blur(1.2px)';ox.drawImage(c,0,0);ox.filter='none';ox.drawImage(c,0,0);return o;}
 
 // ============================================================ procedural textures (tileable value-noise fbm, lit)
+// clear look: dress a sand area (y0 .. H of a band canvas, already clipped): patches of coarse coral gravel masked by
+// the caller's noise, then part-desaturated toward pale coral sand and lifted
+function sandDress(c,n,y0,s,sn,sn2){const S=LOOK.sand,hh=Math.ceil(H-y0);if(hh<=0)return;
+  if(S.rubble&&TEXI.rubble){const rt=photoTex('rubble',1024,[['multiply','#efe6d6',.15]]),pc=mk(n,hh),px=pc.getContext('2d');px.save();const g=S.gravel;px.scale(s*g[0],s*g[1]);px.fillStyle=px.createPattern(rt,'repeat');px.fillRect(0,0,n/(s*g[0]),hh/(s*g[1])+10);px.restore();
+    const mw=Math.ceil(n/8),mh=Math.ceil(hh/8),m2=mk(mw,mh),mx=m2.getContext('2d'),id=mx.createImageData(mw,mh);
+    for(let Y=0;Y<mh;Y++)for(let X=0;X<mw;X++){const v=sn(X*8*.8,Y*8*2.6+400)*.65+sn2(X*8,Y*8*2+90)*.35,ii=(Y*mw+X)*4;id.data[ii+3]=clamp((v-.47)*4.5,0,1)*255*S.rubble;}
+    mx.putImageData(id,0,0);px.globalCompositeOperation='destination-in';px.imageSmoothingQuality='high';px.drawImage(m2,0,0,n,hh);c.drawImage(pc,0,y0);pc.width=rt.width=m2.width=0;}
+  c.globalCompositeOperation='saturation';c.fillStyle=`rgba(128,128,128,${S.desat})`;c.fillRect(0,y0,n,hh);c.globalCompositeOperation='source-over';}
 function makeNoise(sz,cell,seedOff){const n=Math.ceil(sz/cell),g=new Float32Array(n*n);for(let i=0;i<g.length;i++)g[i]=rng();
   return(x,y)=>{const fx=x/cell,fy=y/cell,x0=Math.floor(fx),y0=Math.floor(fy),tx=fx-x0,ty=fy-y0,sx=tx*tx*(3-2*tx),sy=ty*ty*(3-2*ty);
     const a=g[((y0%n+n)%n)*n+((x0%n+n)%n)],b=g[((y0%n+n)%n)*n+(((x0+1)%n+n)%n)],c=g[(((y0+1)%n+n)%n)*n+((x0%n+n)%n)],d=g[(((y0+1)%n+n)%n)*n+(((x0+1)%n+n)%n)];
@@ -95,9 +103,15 @@ const BANDS=[
 // back is ?look=reef (the Roku bake takes the same parameter: LOOK=reef python3 tools/bake_roku.py).
 const LOOKS={
   reef:{name:'reef',water:['#3aaad6','#1b8cc2','#0e679a','#08436c','#042a44'],topMin:.32,coral:{scale:1,crestGap:1,faceGap:1,clumpDiv:1},
-    coralTint:['#c4e2e6',.45],coralSat:[.72,.88],sandLift:0,rockShade:.6,structs:null,pop:null},
+    coralTint:['#c4e2e6',.45],coralSat:[.72,.88],coralRim:.55,topLight:0,sand:null,fgSharp:null,sandLift:0,rockShade:.6,structs:null,pop:null},
   clear:{name:'clear',water:['#6fd0ee','#45b6e0','#2794c6','#176fa2','#0d5683'],topMin:.42,coral:{scale:1.3,crestGap:1.45,faceGap:1.35,clumpDiv:1.2},
-    coralTint:['#e2f0f0',.25],coralSat:[.9,1.02],sandLift:.3,rockShade:.42,structs:{near:[1,1],mid:[1,2]},
+    coralTint:['#e2f0f0',.25],coralSat:[.9,1.02],coralRim:.3,
+    // sunlight from above: tops of corals and of the rock ridge lit warmer & brighter (Aquatic Life's look)
+    topLight:.32,
+    // sand: twice the texture resolution and finer grain, paler (part-desaturated), with patches of coral gravel; the blue
+    // haze where sand meets water reduced. fgSharp: the foreground bank in focus, less blue, less darkened
+    sand:{res:1024,scale:[.5,.23],desat:.45,rubble:.75,gravel:[.27,.14],haze:.3,fgPebble:[.33,.21]},fgSharp:{blur:.5,tint:.35,mult:'#dde6e8',dark:.22,desat:.35,lift:.18},
+    sandLift:.3,rockShade:.42,structs:{near:[1,1],mid:[1,2]},
     bands:{far:{noReef:true},mid:{fog:.1,blur:.25,reefTop:.75},near:{fog:.02,reefTop:.82}},
     pop:{mid:{schools:[['anthias',[8,12]]],solo:3},near:{schools:[[null,[7,9]]],solo:5},cloud:{near:1,mid:0,n:[5,7]}}},
 };
@@ -167,12 +181,18 @@ function bakeCoral(key,wid,hgt,flip,hue,vivid){const c=mk(Math.ceil(wid),Math.ce
   x.globalCompositeOperation='source-atop';x.globalAlpha=.07;x.fillStyle='#1b6f95';x.fillRect(0,0,wid,hgt);x.globalAlpha=1;
   {const r=Math.max(2,Math.min(wid,hgt)*.035),E=scr('bakeCoral3',c.width,c.height),ex=E.getContext('2d');ex.fillStyle='#2c86ad';ex.fillRect(0,0,E.width,E.height);
    ex.globalCompositeOperation='destination-out';ex.filter=`blur(${r}px)`;ex.drawImage(c,0,0);ex.filter='none';
-   x.globalCompositeOperation='source-atop';x.globalAlpha=.55;x.drawImage(E,0,0);x.globalAlpha=1;}
+   x.globalCompositeOperation='source-atop';x.globalAlpha=LOOK.coralRim;x.drawImage(E,0,0);x.globalAlpha=1;}
   // form shading from the silhouette (sun above-left): inner shadow on lower-right edges, inner highlight on upper-left, base occlusion
   {const r=Math.max(3,Math.min(wid,hgt)*.08),o=r*.7,W2=c.width,H2=c.height,sil=scr('bakeCoral4',W2,H2),sx=sil.getContext('2d');sx.filter=`blur(${r}px)`;sx.drawImage(c,0,0);sx.filter='none';
    const D=scr('bakeCoral5',W2,H2),dx=D.getContext('2d');dx.fillStyle='rgb(2,12,20)';dx.fillRect(0,0,W2,H2);dx.globalCompositeOperation='destination-out';dx.drawImage(sil,-o,-o);
    const Lt=scr('bakeCoral6',W2,H2),lx=Lt.getContext('2d');lx.fillStyle='rgb(225,242,248)';lx.fillRect(0,0,W2,H2);lx.globalCompositeOperation='destination-out';lx.drawImage(sil,o,o);
    x.globalCompositeOperation='source-atop';x.globalAlpha=.5;x.drawImage(D,0,0);x.globalAlpha=.22;x.drawImage(Lt,0,0);x.globalAlpha=1;
+   // sunlight on the top: the upper part warmer & brighter, fading out by mid-height
+   // (soft-light keeps the coral's own colour while brightening it; done on a copy, then cut back to the silhouette)
+   if(LOOK.topLight){const TL=scr('bakeCoralTL',W2,H2),tx=TL.getContext('2d');tx.globalCompositeOperation='copy';tx.drawImage(c,0,0);
+     const tg=tx.createLinearGradient(0,0,0,H2*.62);tg.addColorStop(0,`rgba(255,248,232,${Math.min(1,LOOK.topLight*2)})`);tg.addColorStop(1,'rgba(255,248,232,0)');
+     tx.globalCompositeOperation='soft-light';tx.fillStyle=tg;tx.fillRect(0,0,W2,H2*.62);tx.globalCompositeOperation='screen';tx.globalAlpha=LOOK.topLight*.4;tx.fillRect(0,0,W2,H2*.62);tx.globalAlpha=1;
+     tx.globalCompositeOperation='destination-in';tx.drawImage(c,0,0);x.globalCompositeOperation='copy';x.drawImage(TL,0,0);x.globalCompositeOperation='source-atop';}
    const ao=x.createLinearGradient(0,hgt*.55,0,hgt);ao.addColorStop(0,'rgba(0,10,18,0)');ao.addColorStop(1,'rgba(0,10,18,.4)');x.fillStyle=ao;x.fillRect(0,0,wid,hgt);x.globalCompositeOperation='source-over';}
   // feather the base so it settles into the rock instead of ending in a cut line
   x.globalCompositeOperation='destination-out';const f=x.createLinearGradient(0,hgt*.82,0,hgt);f.addColorStop(0,'rgba(0,0,0,0)');f.addColorStop(1,'rgba(0,0,0,.95)');x.fillStyle=f;x.fillRect(0,hgt*.8,wid,hgt*.2);return c;}
@@ -327,8 +347,9 @@ function genBand(b){
   // sand floor
   const sandY=H*(b.reefTop+.1);
   {const sn=makeNoise(n,Math.round(60*s)+5),sn2=makeNoise(n,Math.round(15*s)+3);c.save();c.beginPath();c.moveTo(0,H);for(let x=0;x<=n;x+=4)c.lineTo(x,sandY+((sn(x,3)-.5)*26+(sn2(x,9)-.5)*8)*s);c.lineTo(n,H);c.closePath();c.clip();
-   c.save();c.translate(0,sandY-20*s);c.scale(s*1.2,s*.55);c.fillStyle=c.createPattern(SAND_TEX,'repeat');c.fillRect(0,0,n/(s*1.2),(H-sandY+20*s)/(s*.55)+10);c.restore();
-   const hz=c.createLinearGradient(0,sandY-20*s,0,sandY+70*s);hz.addColorStop(0,'rgba(14,103,154,.75)');hz.addColorStop(1,'rgba(14,103,154,0)');c.fillStyle=hz;c.fillRect(0,sandY-20*s,n,90*s);
+   {const ks=LOOK.sand?LOOK.sand.scale:[1.2,.55];c.save();c.translate(0,sandY-20*s);c.scale(s*ks[0],s*ks[1]);c.fillStyle=c.createPattern(SAND_TEX,'repeat');c.fillRect(0,0,n/(s*ks[0]),(H-sandY+20*s)/(s*ks[1])+10);c.restore();}
+   if(LOOK.sand)sandDress(c,n,sandY-20*s,s,sn,sn2);
+   const hz=c.createLinearGradient(0,sandY-20*s,0,sandY+70*s);hz.addColorStop(0,`rgba(14,103,154,${LOOK.sand?LOOK.sand.haze:.75})`);hz.addColorStop(1,'rgba(14,103,154,0)');c.fillStyle=hz;c.fillRect(0,sandY-20*s,n,90*s);
    if(LOOK.sandLift){c.globalCompositeOperation='screen';c.fillStyle=`rgba(255,246,228,${LOOK.sandLift})`;c.fillRect(0,sandY-20*s,n,H-sandY+20*s);c.globalCompositeOperation='source-over';}
    c.restore();}
   let g=c.createLinearGradient(0,sandY,0,H);g.addColorStop(0,'rgba(20,60,90,.35)');g.addColorStop(.4,'rgba(0,0,0,0)');g.addColorStop(1,'rgba(30,20,10,.25)');c.fillStyle=g;c.fillRect(0,sandY,n,H-sandY);
@@ -338,6 +359,9 @@ function genBand(b){
   // depth shading: lit crest, darker crevices toward the base, and a soft rim along the top edge
   g=c.createLinearGradient(0,base-180*s,0,H);g.addColorStop(0,'rgba(120,200,230,.12)');g.addColorStop(.35,'rgba(0,0,0,0)');g.addColorStop(1,`rgba(0,15,30,${LOOK.rockShade})`);c.fillStyle=g;c.fillRect(0,0,n,H);
   c.strokeStyle='rgba(175,225,240,.16)';c.lineWidth=5*s;c.beginPath();for(let x=0;x<=n;x+=3)c.lineTo(x,b.top(x)+3*s);c.stroke();
+  // sunlight along the ridge: a broad soft warm band just under the top edge of the rock (clear look)
+  if(LOOK.topLight){c.save();c.filter=`blur(${Math.round(22*s)}px)`;c.globalCompositeOperation='screen';c.strokeStyle=`rgba(255,240,214,${LOOK.topLight*1.1})`;c.lineWidth=110*s;
+    c.beginPath();for(let x=0;x<=n;x+=6)c.lineTo(x,b.top(x)+34*s);c.stroke();c.restore();}
   // big-scale colour: coralline pink crusts, olive turf, dark sponge/shadow patches (breaks up the bare rock and the texture tiling)
   {const q=Math.max(8,Math.round(18*s)),qw=Math.ceil(n/q),qh=Math.ceil(H/q),nb=makeNoise(Math.max(qw,qh),Math.max(3,Math.round(9/s))),nb2=makeNoise(Math.max(qw,qh),3),B=mk(qw,qh),bx=B.getContext('2d'),id=bx.createImageData(qw,qh),d=id.data;
    for(let y=0;y<qh;y++)for(let X=0;X<qw;X++){const v=nb(X,y)*.7+nb2(X,y)*.3,v2=nb(X+31,y+57),i=(y*qw+X)*4;
@@ -378,11 +402,13 @@ function genBand(b){
       c.save();openPath(o);c.clip();const ig=c.createLinearGradient(0,o.bot-o.h,0,o.bot);ig.addColorStop(0,'rgba(0,10,20,.0)');ig.addColorStop(1,'rgba(0,10,20,.0)');c.restore();}
     else{c.save();openPath(o);c.clip();const cg=c.createRadialGradient(o.x,o.bot-o.h*.4,4,o.x,o.bot-o.h*.4,o.w*.75);cg.addColorStop(0,'#01060a');cg.addColorStop(.45,'#03121c');cg.addColorStop(.8,'rgba(8,34,48,.92)');cg.addColorStop(1,'rgba(20,60,80,.6)');c.fillStyle=cg;c.fillRect(o.x-o.w,o.bot-o.h*1.5,o.w*2,o.h*2);c.restore();}}
   // pale sand bed on the true sea floor, in front of the rock base
-  if(b.name!='far'&&TEXI.sand_a){const sn=makeNoise(n,Math.round(140*s)+5),sn2=makeNoise(n,Math.round(30*s)+3),base0=H-(b.name=='near'?rr(.06,.09):.05)*H,lt=photoTex(rng()<.5?'sand_a':'sand_b',512,[['screen','#efe6d2',.18],['multiply','#b9c4c0',.35]]);b.sandLT=lt;b.sandB0=base0;
+  if(b.name!='far'&&TEXI.sand_a){const sn=makeNoise(n,Math.round(140*s)+5),sn2=makeNoise(n,Math.round(30*s)+3),base0=H-(b.name=='near'?rr(.06,.09):.05)*H,lt=photoTex(rng()<.5?'sand_a':'sand_b',LOOK.sand?LOOK.sand.res:512,[['screen','#efe6d2',.18],['multiply','#b9c4c0',.35]]);b.sandLT=lt;b.sandB0=base0;b.sandK=LOOK.sand?.5:1;
     const edge=x=>base0+((sn(x,4)-.5)*55+(sn2(x,8)-.5)*12)*s;
     c.save();c.beginPath();c.moveTo(0,H);for(let x=0;x<=n;x+=4)c.lineTo(x,Math.max(edge(x),Math.min(b.top(x)+6*s,H)));c.lineTo(n,H);c.closePath();c.clip();
-    c.save();c.translate(0,base0-60*s);c.scale(s*.6,s*.3);c.fillStyle=c.createPattern(lt,'repeat');c.fillRect(0,0,n/(s*.6),(H-base0+60*s)/(s*.3)+4);c.restore();
-    const sg=c.createLinearGradient(0,base0-60*s,0,H);sg.addColorStop(0,'rgba(10,60,90,.6)');sg.addColorStop(.3,'rgba(10,60,90,.18)');sg.addColorStop(1,'rgba(10,35,50,.3)');c.fillStyle=sg;c.fillRect(0,base0-70*s,n,H);
+    {const k=LOOK.sand?.5:1;c.save();c.translate(0,base0-60*s);c.scale(s*.6*k,s*.3*k);c.fillStyle=c.createPattern(lt,'repeat');c.fillRect(0,0,n/(s*.6*k),(H-base0+60*s)/(s*.3*k)+4);c.restore();}
+    if(LOOK.sand)sandDress(c,n,base0-60*s,s,sn,sn2);
+    {const q=LOOK.sand?LOOK.sand.haze/.75:1,sg=c.createLinearGradient(0,base0-60*s,0,H);sg.addColorStop(0,`rgba(10,60,90,${.6*q})`);sg.addColorStop(.3,`rgba(10,60,90,${.18*q})`);sg.addColorStop(1,`rgba(10,35,50,${.3*q})`);c.fillStyle=sg;c.fillRect(0,base0-70*s,n,H);}
+    if(LOOK.sandLift){c.globalCompositeOperation='screen';c.fillStyle=`rgba(255,246,228,${LOOK.sandLift*.8})`;c.fillRect(0,base0-70*s,n,H);c.globalCompositeOperation='source-over';}
     // soft contact shadow where the rock meets the sand
     c.strokeStyle='rgba(0,10,18,.35)';c.lineWidth=10*s;c.filter=`blur(${5*s}px)`;c.beginPath();for(let x=0;x<=n;x+=6)c.lineTo(x,Math.max(edge(x),Math.min(b.top(x)+6*s,H))+3*s);c.stroke();c.filter='none';c.restore();}
   // corals
@@ -1060,7 +1086,7 @@ function freeWorld(){for(const b of BANDS){for(const e of b.eggsLive||[]){if(e.c
   for(const v of[FG2,fg,tmp])if(v&&v.width){v.width=v.height=0;}}
 function build(){if(BANDS[0].reef)freeWorld();
   rng=mulberry32(SEED);
-  caustic=makeCaustic(512,26);causticSoft=mk(512,512);{const x=causticSoft.getContext('2d');x.filter='blur(2.5px)';x.drawImage(caustic,0,0);}ROCK_TEX=photoTex(rng()<.5?'rock_a':'rock_b',768,[['multiply','#ecd0c0',.35],['screen','#5a4650',.4]],1)||makeRockTex(256,'#857565','#a87888');SAND_TEX=photoTex(rng()<.5?'sand_a':'sand_b',512,[['multiply','#e8dcc4',.25]])||makeSandTex(256);
+  caustic=makeCaustic(512,26);causticSoft=mk(512,512);{const x=causticSoft.getContext('2d');x.filter='blur(2.5px)';x.drawImage(caustic,0,0);}ROCK_TEX=photoTex(rng()<.5?'rock_a':'rock_b',768,[['multiply','#ecd0c0',.35],['screen','#5a4650',.4]],1)||makeRockTex(256,'#857565','#a87888');SAND_TEX=photoTex(rng()<.5?'sand_a':'sand_b',LOOK.sand?LOOK.sand.res:512,[['multiply','#e8dcc4',.25]])||makeSandTex(256);
   for(const b of BANDS)genBand(b);
   // populations
   const pop={far:LOOK.bands&&LOOK.bands.far&&LOOK.bands.far.noReef?{schools:[['sardine',[20,28]]],solo:0}:{schools:[['sardine',[35,50]],['sardine',[25,40]],['chromis',[20,30]]],solo:8},mid:{schools:[['anthias',[18,26]],['chromis',[16,24]]],solo:13},near:{schools:[[pick(['anthias','chromis']),[12,18]]],solo:10}};
@@ -1091,17 +1117,19 @@ function build(){if(BANDS[0].reef)freeWorld();
    g2.beginPath();g2.moveTo(0,fh);for(let X=0;X<=fw;X+=4)g2.lineTo(X,top(X));g2.lineTo(fw,fh);g2.closePath();g2.save();g2.clip();
    const sd=SAND_TEX,pt=photoTex('pebbles_b',900,[['multiply','#d8ccb8',.35]]);
    if(sd){g2.save();g2.scale(1.6,.7);g2.fillStyle=g2.createPattern(sd,'repeat');g2.fillRect(0,0,fw/1.6,fh/.7);g2.restore();}
-   if(pt){const pc=mk(fw,fh),px=pc.getContext('2d');px.save();px.scale(.5,.32);px.fillStyle=px.createPattern(pt,'repeat');px.fillRect(0,0,fw/.5,fh/.32);px.restore();
+   if(pt){const pc=mk(fw,fh),px=pc.getContext('2d'),pk=LOOK.sand?LOOK.sand.fgPebble:[.5,.32];px.save();px.scale(pk[0],pk[1]);px.fillStyle=px.createPattern(pt,'repeat');px.fillRect(0,0,fw/pk[0],fh/pk[1]);px.restore();
      const mask=mk(Math.ceil(fw/4),Math.ceil(fh/4)),mx=mask.getContext('2d'),id=mx.createImageData(mask.width,mask.height);
      for(let y=0;y<mask.height;y++)for(let X=0;X<mask.width;X++){const v=n1(X*4*1.7,y*12)*.6+n2(X*4,y*8)*.4,i=(y*mask.width+X)*4;id.data[i+3]=clamp((v-.42)*5,0,1)*255;}
      mx.putImageData(id,0,0);px.globalCompositeOperation='destination-in';px.drawImage(mask,0,0,fw,fh);g2.drawImage(pc,0,0);}
    const G=coralGroups(),pool=[...(G.hard||[])];
    for(let i=0;i<fw/300;i++){const X=rr(0,fw),t=top(X);if(t>fh-20||!pool.length)continue;const key=pick(pool),A=CORAL_ASSETS[key],hh=A.h*rr(.25,.45),ww=hh*A.w/A.hp,y=rr(t+14,fh+10);
      const bk=bakeCoral(key,ww,hh,rng()<.5,rr(-20,20)),bx=bk.getContext('2d');bx.globalCompositeOperation='source-atop';bx.fillStyle='rgba(225,210,185,.5)';bx.fillRect(0,0,ww,hh);g2.drawImage(bk,X-ww/2,y-hh);}
-   g2.fillStyle='rgba(20,95,135,.25)';g2.fillRect(0,0,fw,fh);g2.globalCompositeOperation='multiply';g2.fillStyle='#9fb8c4';g2.fillRect(0,0,fw,fh);g2.globalCompositeOperation='source-over';
-   const sh=g2.createLinearGradient(0,0,0,fh);sh.addColorStop(0,'rgba(170,215,230,.12)');sh.addColorStop(.3,'rgba(0,0,0,0)');sh.addColorStop(1,'rgba(0,18,30,.5)');g2.fillStyle=sh;g2.fillRect(0,0,fw,fh);g2.restore();
+   const FS=LOOK.fgSharp;g2.fillStyle=`rgba(20,95,135,${FS?.25*FS.tint:.25})`;g2.fillRect(0,0,fw,fh);g2.globalCompositeOperation='multiply';g2.fillStyle=FS?FS.mult:'#9fb8c4';g2.fillRect(0,0,fw,fh);
+   if(FS){g2.globalCompositeOperation='saturation';g2.fillStyle=`rgba(128,128,128,${FS.desat})`;g2.fillRect(0,0,fw,fh);g2.globalCompositeOperation='screen';g2.fillStyle=`rgba(255,246,228,${FS.lift})`;g2.fillRect(0,0,fw,fh);}
+   g2.globalCompositeOperation='source-over';
+   const sh=g2.createLinearGradient(0,0,0,fh);sh.addColorStop(0,'rgba(170,215,230,.12)');sh.addColorStop(.3,'rgba(0,0,0,0)');sh.addColorStop(1,`rgba(0,18,30,${FS?FS.dark:.5})`);g2.fillStyle=sh;g2.fillRect(0,0,fw,fh);g2.restore();
    FG2=mk(fw,fh+30);const fx=FG2.getContext('2d');fx.filter='blur(10px)';fx.globalAlpha=.55;fx.drawImage(cv2,0,30-14);fx.globalCompositeOperation='source-in';fx.fillStyle='#021018';fx.fillRect(0,0,fw,fh+30);
-   fx.globalCompositeOperation='source-over';fx.filter='blur(2.2px)';fx.globalAlpha=1;fx.drawImage(cv2,0,30);fx.filter='none';FG2.par=PF;}
+   fx.globalCompositeOperation='source-over';fx.filter=`blur(${LOOK.fgSharp?LOOK.fgSharp.blur:2.2}px)`;fx.globalAlpha=1;fx.drawImage(cv2,0,30);fx.filter='none';FG2.par=PF;}
   vignette=ctx.createRadialGradient(W/2,H*.45,H*.35,W/2,H/2,H*1.05);vignette.addColorStop(0,'rgba(0,10,25,0)');vignette.addColorStop(1,'rgba(0,10,25,.55)');
   {const RS=mk(256,1024),rc=RS.getContext('2d');for(let y=0;y<1024;y+=4){const v=y/1024,hw=128*(.35+.65*v),a=Math.pow(1-v,1.3)*(.85+.15*Math.sin(v*40));
      const g=rc.createLinearGradient(128-hw,0,128+hw,0);g.addColorStop(0,'rgba(220,248,255,0)');g.addColorStop(.5,`rgba(220,248,255,${a})`);g.addColorStop(1,'rgba(220,248,255,0)');rc.fillStyle=g;rc.fillRect(0,y,256,4);}

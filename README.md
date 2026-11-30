@@ -153,7 +153,9 @@ The Roku app lives in `roku/`. It is a SceneGraph/BrightScript port of the proto
 - no darkened screen edges
 - fewer fish: 5 larger solo species that drift nearer and further, and small schools
 - a slower camera pan and a steady bubble column
-- caustics: two copies of a rippling light pattern drift across the lower reef, sand and fish, shimmering where they cross
+- sunlight from above: the tops of the corals and the rock ridge are lit warmer and brighter
+- paler, sharper sand: twice the texture resolution, finer grain, and patches of coral gravel; the foreground bank is in focus instead of blurred and blue
+- caustics were tried as two drifting copies of a light pattern but looked like webs sliding over the reef, so they're off (`caustics:false` in the bake's look settings). Convincing caustics would need an animated loop, which this TV's memory and drawing time can't afford
 
 To go back to the original deep-reef look, run `LOOK=reef python3 tools/bake_roku.py` and redeploy. The TV reads everything from `meta.look`, and nothing else changes.
 
