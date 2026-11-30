@@ -99,9 +99,13 @@ function rkFishSheet(sp,vkey){const f=new Fish(BANDS[2],sp,{x:0,y:0,dir:1,sz:1})
   // gap so a window rotated by up to RK_TILT never takes in its neighbour (preimage of its screen-aligned bounding box)
   const tilt=shark?.07:RK_TILT,C=Math.cos(tilt),S=Math.sin(tilt),Wa=cs.w*C+cs.h*S,Ha=cs.w*S+cs.h*C,gx=Math.ceil((Wa*C+Ha*S-cs.w)/2)+2,gy=Math.ceil((Wa*S+Ha*C-cs.h)/2)+2;
   // pack: rows of cells, max 2048 wide
-  const items=[];for(let i=0;i<nS;i++)items.push({src:swim[i],c:cs,mir:0,gx,gy});for(let i=0;i<nS;i++)items.push({src:swim[i],c:cs,mir:1,gx,gy});for(let i=0;i<nT;i++)items.push({src:turn[i],c:ct,mir:0,gx:2,gy:2});
+  const items=[];for(let i=0;i<nS;i++)items.push({src:swim[i],c:cs,mir:0,gx,gy});for(let i=0;i<nS;i++)items.push({src:swim[i],c:cs,mir:1,gx,gy});for(let i=0;i<nT;i++)items.push({src:turn[i],c:ct,mir:0,gx:2,gy:2,turn:i==0});
   let X=0,Y=0,rowH=0,SW=0;const cells=[];
-  for(const it of items){const w=it.c.w+it.gx,h=it.c.h+it.gy;if(X+w>2048){X=0;Y+=rowH;rowH=0;}it.x=X+Math.floor(it.gx/2);it.y=Y+Math.floor(it.gy/2);X+=w;rowH=Math.max(rowH,h);SW=Math.max(SW,X);}
+  for(const it of items){const w=it.c.w+it.gx,h=it.c.h+it.gy;
+    // turn cells (shown untilted, so packed tight) start on their own row, a full swim gap below the last swim row:
+    // a tilted swim window's clip box must never reach into a turn frame (it showed as a flickering corner)
+    if(it.turn){if(X>0){X=0;Y+=rowH;rowH=0;}Y+=Math.ceil(gy/2);}
+    if(X+w>2048){X=0;Y+=rowH;rowH=0;}it.x=X+Math.floor(it.gx/2);it.y=Y+Math.floor(it.gy/2);X+=w;rowH=Math.max(rowH,h);SW=Math.max(SW,X);}
   const SH=Y+rowH,cv=mk(SW,SH),x=cv.getContext('2d');
   for(const it of items){const c=it.c;x.save();if(it.mir){x.translate(it.x+c.w,it.y);x.scale(-1,1);}else x.translate(it.x,it.y);x.drawImage(it.src,c.x0,c.y0,c.w,c.h,0,0,c.w,c.h);x.restore();
     const ax=BW/2-c.x0;cells.push([it.x,it.y,c.w,c.h,Math.round(it.mir?c.w-ax:ax),Math.round(BH/2-c.y0)]);}
@@ -117,10 +121,16 @@ function rkFrames(pre,N,fw,fh,draw,mirror){const cv=mk(fw,fh),x=cv.getContext('2
   return{pre,fw,fh,n:mirror?N*2:N,half:N,mir:!!mirror};}
 function rkGlider(key,L,N){const im=FXI[key];if(!im)return null;const g=new Glider(BANDS[2],key,1,0);g.L=L;g.vy=0;const h=im.height*L/im.width,fw=Math.ceil(L*1.12),fh=Math.ceil(h*1.3)+4;
   const r=rkFrames(`gl_${key}_`,N,fw,fh,(x,i,cx,cy)=>{g.ph=i/N*TAU;g.draw(x,cx+fw/2,cy+fh/2);},true);return Object.assign(r,{kind:g.kind,L});}
-function rkCrawler(key){const im=FXI[key];if(!im)return null;const T0=T,cr=new Crawler(BANDS[2],key);cr.gone=false;cr.w=100;cr.tilt=0;cr.dir=1;cr.faceS=1;cr.x=0;
+function rkCrawler(key){const im=FXI[key];if(!im)return null;const T0=T,cr=new Crawler(BANDS[2],key);cr.gone=false;cr.w=100;cr.tilt=0;cr.dir=1;cr.faceS=1;cr.x=0;cr.noShadow=true;
   const h=im.height*cr.w/im.width,fw=Math.ceil(cr.w*1.35),fh=Math.ceil(h*1.3)+10,NW=8,NP=6;
   const r=rkFrames(`cr_${key}_`,NW+NP,fw,fh,(x,i)=>{if(i<NW){cr.speed=20;cr.ph=i/NW*TAU/2.2;T=T0;}else{cr.speed=0;cr.ph=0;T=(i-NW)/NP*TAU/2.3;}cr.draw(x,fw/2,fh-6);},CRAWL[key].kind!='crab');
-  T=T0;return Object.assign(r,{nW:NW,nP:NP,w:cr.w,ay:fh-6,kind:CRAWL[key].kind,wr:CRAWL[key].w});}
+  // the contact shadow is a separate, steady sprite under the frames: baked into every frame, it doubled up while the
+  // Roku cross-fades two frames and pulsed with each step. Ellipse centre & radii in frame pixels (cr_shadow.png)
+  const rw=cr.w*.4;
+  T=T0;return Object.assign(r,{nW:NW,nP:NP,w:cr.w,ay:fh-6,kind:CRAWL[key].kind,wr:CRAWL[key].w,shadow:[Math.round(fw/2),Math.round(fh-6-h*.12),Math.round(rw),Math.round(rw*.3)]});}
+function rkCrawlerShadow(){const w=128,h=40,c=mk(w,h),x=c.getContext('2d'),g=x.createRadialGradient(0,0,0,0,0,1);
+  g.addColorStop(0,'rgba(0,8,14,.5)');g.addColorStop(.55,'rgba(0,8,14,.22)');g.addColorStop(1,'rgba(0,8,14,0)');
+  x.translate(w/2,h/2);x.scale(w/2,h/2);x.fillStyle=g;x.fillRect(-1,-1,2,2);rkPNG('cr_shadow.png',c);}
 function rkOcto(){const ks=OCTO.filter(k=>FXI[k]);if(!ks.length)return null;const key=ks[0],T0=T,o=new Octopus(BANDS[2]);o.key=key;o.w=240;o.dir=1;o.face0=1;o.x=0;o.off=0;o.jy=0;o.jetK=0;o.camo=0;o.chroma=0;o.tilt=0;o.ink=[];o.b={top:()=>0};
   const im=FXI[key],k=o.w/im.width,fw=Math.ceil(o.w*1.5),fh=Math.ceil(im.height*k*1.45),NC=8,NR=6;
   const r=rkFrames(`octo_`,NC+NR,fw,fh,(x,i)=>{if(i<NC){o.state='crawl';o.cyc=i/NC*TAU;o.ph=0;o.bph=0;T=T0;}else{const u=(i-NC)/NR;o.state='rest';o.t=1;o.dur=99;o.cyc=0;o.bph=u*TAU;o.ph=u*2.2;T=T0+u*2.4;}
@@ -173,7 +183,7 @@ function bakeRoku(){try{
   meta.solo=Object.fromEntries(Object.entries(SOLO_W).filter(([k])=>meta.fish[k]));
   for(const[k,L,N]of[['turtle_a',300,12],['turtle_b',300,12],['manta_a',400,12],['ray_a',320,12]]){const g=rkGlider(k,L,N);if(g)meta.gliders[k]=g;}
   for(const k of['jelly_moon','jelly_gold']){const j=rkJelly(k,12);if(j)meta.jellies[k]=j;}
-  meta.crawlers={};for(const k of['crab_a','crab_b','hermit_a','lobster_a','shrimp_a']){const c=rkCrawler(k);if(c)meta.crawlers[k]=c;}
+  rkCrawlerShadow();meta.crawlers={};for(const k of['crab_a','crab_b','hermit_a','lobster_a','shrimp_a']){const c=rkCrawler(k);if(c)meta.crawlers[k]=c;}
   meta.octo=rkOcto();
   meta.fx=rkFx();
   rkPost('meta.json',JSON.stringify(meta),'application/json');rkLog('meta written');

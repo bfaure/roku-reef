@@ -914,8 +914,8 @@ class Crawler{
         if(this.kind=='lobster'||this.kind=='shrimp'){if(v<.55)dx=Math.sin(T*1.4+this.x*.01+v*4)*w*.05*Math.pow(1-v/.55,1.5);} // antennae sway
         c.drawImage(im,0,j*sh,im.width,Math.min(sh+1,im.height-j*sh),-w/2+dx,-h+j*sh*k-bob*(v<.55?1:.4+.6*(1-v)),w,sh*k+1.2);}
       c.restore();};
-    // contact shadow: the animal sits on the rock
-    {const cy=sy-h*.12,g=c.createRadialGradient(sx,cy,0,sx,cy,w*.4);g.addColorStop(0,'rgba(0,8,14,.5)');g.addColorStop(.55,'rgba(0,8,14,.22)');g.addColorStop(1,'rgba(0,8,14,0)');
+    // contact shadow: the animal sits on the rock (the Roku bake draws it as its own sprite: noShadow)
+    if(!this.noShadow){const cy=sy-h*.12,g=c.createRadialGradient(sx,cy,0,sx,cy,w*.4);g.addColorStop(0,'rgba(0,8,14,.5)');g.addColorStop(.55,'rgba(0,8,14,.22)');g.addColorStop(1,'rgba(0,8,14,0)');
      c.save();c.fillStyle=g;c.translate(sx,cy);c.scale(1,.3);c.translate(-sx,-cy);c.fillRect(sx-w*.4,cy-w*.4,w*.8,w*.8);c.restore();}
     if(this.kind!='hermit'){body(1,1,1);return;}
     // hermit turning: bulky shell never goes paper-thin; narrow to ~60%, blend the two facings around the midpoint, small dip

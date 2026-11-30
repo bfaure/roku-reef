@@ -149,22 +149,23 @@ The world is baked at 1.25x zoom (`?zoom=` in the bake), so corals and creatures
 
 ```bash
 python3 tools/bake_roku.py                      # renders roku/images/ (about 10 s; needs Google Chrome)
-ROKU_IP=192.168.1.x ROKU_PASS=yourpassword tools/deploy_roku.sh          # app + screensaver (home-screen tile)
-ROKU_IP=192.168.1.x ROKU_PASS=yourpassword tools/deploy_roku.sh --saver  # or: screensaver only, no home-screen tile
+ROKU_IP=192.168.1.x ROKU_PASS=yourpassword tools/deploy_roku.sh          # the screensaver (Settings > Theme > Screensavers)
+ROKU_IP=192.168.1.x ROKU_PASS=yourpassword tools/deploy_roku.sh --app    # or: a home-screen app, for testing
 ```
 
 `deploy_roku.sh` packages `roku/` (about 33 MB), deletes the previous dev app (the TV only has room for one package this size) and installs the new one. Pass `--bake` to re-bake first.
 
-**Screensaver vs app:**
-- The default build has both a `title` + `Main()` (home-screen app) and `screensaver_title` + `RunScreenSaver()` (screensaver).
-- `--saver` builds a screensaver-only package, the way Roku's own samples are laid out. It has no home-screen tile.
-- On the TCL Roku TV (Roku OS 16.0.4) used for testing, neither build has shown up under Settings → Theme → Screensavers yet. See the troubleshooting note below.
+**Screensaver vs app:** tested on a TCL Roku TV (Roku OS 16.0.4), the package only appears in Settings → Theme → Screensavers when:
+- the manifest has no `splash_*` keys (with them it was silently left out; the scene's own cover handles the start-up fade instead)
+- it is a screensaver only: `title` + `screensaver_title` and `RunScreenSaver()`, with no `Main()` and no `mm_icon_*`. An app with an in-app screensaver gets a home-screen tile but isn't listed. The `title` is the name the list shows.
+
+So the default build is the screensaver, and `--app` builds the home-screen app, which can be launched remotely for testing.
 
 The default seeds (`6797,81645`) between them show all eight easter eggs. Other reefs: `python3 tools/bake_roku.py 111,222`. Debug output, including a stats line every 5 s, is on `nc <TV-IP> 8085`.
 
 ### Step 3: make it the screensaver
 
-On the TV: **Settings → Theme → Screensavers → Roku Reef**, then set the wait time under **Change wait time**. It also appears on the home screen as an app. When launched that way, the remote controls are:
+On the TV: **Settings → Theme → Screensavers → Roku Reef**, then set the wait time under **Change wait time**. Use **Preview** to watch it on demand. In the `--app` build, launched from the home screen, the remote controls are:
 
 | Button | Action |
 |---|---|
@@ -174,7 +175,7 @@ On the TV: **Settings → Theme → Screensavers → Roku Reef**, then set the w
 | **\*** | stats overlay |
 | **Back** | exit |
 
-**If it isn't in the screensaver list:** restart the TV (Settings → System → Power → System restart) and look again under Settings → Theme → Screensavers. One Roku developer found their sideloaded screensaver was hidden until they removed another installed screensaver channel. The TV's debug console (`nc <TV-IP> 8085`) shows an `sdkl` compile of the dev package when the screensaver menu checks it.
+**If it isn't in the screensaver list:** check that the manifest has no `splash_*` keys (see above). Roku's own sample (`rokudev/samples`, `screen savers/animated-screensaver`) is a quick way to check that the TV lists sideloaded screensavers at all.
 
 A sideloaded app stays installed until you sideload another, or turn Developer Mode off.
 

@@ -855,6 +855,14 @@ sub addCrawler(b as object)
   if cm.kind = "hermit" then c.vmax = 8 * s
   if cm.kind = "lobster" then c.vmax = 6 * s
   c.spr = newSprite(b.under, cm, invalid, 0, cm.n - 1, 1.0)
+  ' steady contact shadow underneath the cross-faded frames (in the frames it would pulse with every step)
+  if cm.DoesExist("shadow")
+    sd = CreateObject("roSGNode", "Poster")
+    sd.uri = img("cr_shadow.png")
+    sd.width = cm.shadow[2] * 2 : sd.height = cm.shadow[3] * 2
+    sd.translation = [cm.shadow[0] - cm.shadow[2], cm.shadow[1] - cm.shadow[3]]
+    c.spr.g.insertChild(sd, 0)
+  end if
   c.spr.g.scaleRotateCenter = [cm.fw / 2, cm.ay]
   c.spr.g.scale = [c.k, c.k]
   b.crawlers.Push(c)

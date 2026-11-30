@@ -1,22 +1,23 @@
 #!/bin/bash
 # deploy_roku.sh: bake the Roku images (if needed), package roku/ and sideload it onto a Roku in Developer Mode.
-#   ROKU_IP=192.168.1.x ROKU_PASS=yourpassword tools/deploy_roku.sh [--saver] [--bake]
-# Default build is the app + screensaver: manifest has `title` and `screensaver_title`, source has Main() and
-# RunScreenSaver(), so it shows on the home screen and is offered as a screensaver (Settings > Theme > Screensavers).
-# --saver builds a screensaver-only package (no home-screen tile), like Roku's own screensaver samples.
+#   ROKU_IP=192.168.1.x ROKU_PASS=yourpassword tools/deploy_roku.sh [--app] [--bake]
+# Default build is the SCREENSAVER: manifest keeps `title` + `screensaver_title` (the name shown in the list), source keeps
+# only RunScreenSaver(). Tested on a TCL Roku TV (Roku OS 16.0.4): the package only appears in Settings > Theme >
+# Screensavers with no Main()/mm_icon (an app with an in-app screensaver isn't listed) and no splash_* keys at all.
+# --app builds the home-screen app instead (Main() + icon; launchable, handy for testing, but not in the screensaver list).
 # The TV's storage only fits one large package, so the previous dev app is deleted first.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 : "${ROKU_IP:?set ROKU_IP to the IP address of the TV}"; : "${ROKU_PASS:?set ROKU_PASS to the Developer Mode password}"
-MODE=app; BAKE=0
-for a in "$@"; do case "$a" in --saver) MODE=saver;; --bake) BAKE=1;; esac; done
+MODE=saver; BAKE=0
+for a in "$@"; do case "$a" in --app) MODE=app;; --bake) BAKE=1;; esac; done
 if [[ $BAKE == 1 || ! -f roku/images/meta.json ]]; then python3 tools/bake_roku.py; fi
 BUILD=/tmp/roku-reef-build; rm -rf "$BUILD"; cp -R roku "$BUILD"
 if [[ $MODE == saver ]]; then
   python3 - "$BUILD" <<'PY'
 import sys,re
 b=sys.argv[1]
-m=open(b+'/manifest').read(); m='\n'.join(l for l in m.splitlines() if not l.startswith('title=') and not l.startswith('mm_icon'))+'\n'; open(b+'/manifest','w').write(m)
+m=open(b+'/manifest').read(); m='\n'.join(l for l in m.splitlines() if not l.startswith(('mm_icon','splash_')))+'\n'; open(b+'/manifest','w').write(m)
 s=open(b+'/source/main.brs').read(); s=re.sub(r'sub Main\(\)\n.*?end sub\n\n','',s,flags=re.S); open(b+'/source/main.brs','w').write(s)
 PY
 fi
