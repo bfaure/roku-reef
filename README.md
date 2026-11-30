@@ -1,8 +1,24 @@
 # Roku Reef
 
-A photoreal, never-repeating coral reef screensaver. Real photo cut-outs of fish, corals and creatures are animated procedurally: the fish swim with lateral tail motion, school, graze and flee, and the reef is generated fresh each time. The goal is to run it as a screensaver on a Roku TV.
+A photoreal, never-repeating coral reef screensaver. Real photo cut-outs of fish, corals and creatures are animated procedurally: the fish swim with lateral tail motion, school, graze and flee. In the browser the reef is generated fresh each time; on the TV the scenery comes from pre-rendered reef layouts, while the creatures still move and behave live. The goal is to run it as a screensaver on a Roku TV.
 
 **Status:** the browser prototype in `poc/` is the reference. The Roku app in `roku/` is a working port: it runs at about 30 updates per second on an entry-level Roku TV and can be set as the screensaver. See [Getting it onto a Roku TV](#getting-it-onto-a-roku-tv).
+
+![Roku Reef running on a Roku TV: a blacktip reef shark and a sea turtle over the reef, with a treasure chest on the sand](docs/screenshots/roku-clear-shark-turtle.jpg)
+
+<sub>All screenshots are taken on the TV itself (a TCL Roku TV) with the Roku's developer screenshot tool, not from the browser.</sub>
+
+| A manta ray passing over | The second reef layout |
+|---|---|
+| ![Manta ray, blue tang and clownfish over the reef](docs/screenshots/roku-clear-manta.jpg) | ![Blue tang and Moorish idol over a reef with a large brain coral and sea fan](docs/screenshots/roku-clear-reef2.jpg) |
+
+The TV build uses the **clear** look shown above: open water, a crisp reef, and fewer, bigger fish. The original deep-reef look is still one setting away: `LOOK=reef` (see the **Look** note under [Getting it onto a Roku TV](#getting-it-onto-a-roku-tv)).
+
+<details><summary>Original deep-reef look</summary>
+
+![The original look: three hazy reef layers from edge to edge, with darker, bluer water](docs/screenshots/roku-reef-look.jpg)
+
+</details>
 
 ---
 
