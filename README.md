@@ -2,7 +2,7 @@
 
 A photoreal, never-repeating coral reef screensaver. Real photo cut-outs of fish, corals and creatures are animated procedurally: the fish swim with lateral tail motion, school, graze and flee. In the browser the reef is generated fresh each time; on the TV the scenery comes from pre-rendered reef layouts, while the creatures still move and behave live. The goal is to run it as a screensaver on a Roku TV.
 
-**Status:** the browser prototype in `poc/` is the reference. The Roku app in `roku/` is a working port: it runs at about 30 updates per second on an entry-level Roku TV and can be set as the screensaver. See [Getting it onto a Roku TV](#getting-it-onto-a-roku-tv).
+**Status:** the browser prototype in `poc/` is the reference, and it carries every visual improvement made for the TV. The Roku app in `roku/` is a working port: it runs at about 30 updates per second on an entry-level Roku TV and can be set as the screensaver. See [Getting it onto a Roku TV](#getting-it-onto-a-roku-tv).
 
 ![Roku Reef running on a Roku TV: a blacktip reef shark and a sea turtle over the reef, with a treasure chest on the sand](docs/screenshots/roku-clear-shark-turtle.jpg)
 
@@ -65,7 +65,8 @@ The scene renders at 1920×1080 and scales to fit the window. Go full screen (�
 | `?day=2400` | seconds per day-light cycle (default 40 min) |
 | `?eggs=chest,bottle` | force specific easter eggs into the near reef (`all`, or any of `chest bottle anchor cannon amphora wheel helmet wreck`) |
 | `?cam=750` | freeze the camera pan at this offset (0–1500), useful with `?t=` snapshots |
-| `?look=clear` | the clear look (open water, crisp reef, fewer & bigger corals and fish); default `reef` is the original deep-reef look. Presets live in `LOOKS` in `poc/index.html` |
+| `?look=reef` | the original deep-reef look. The default is `clear`, the look the TV uses (open water, crisp reef, fewer & bigger corals and fish). Presets live in `LOOKS` in `poc/index.html` |
+| `?warm=0` | turn off the warm colour grade (the same grade the TV bake applies; default 1) |
 
 Debug and test modes (for development): `?t=30` renders one frame after 30 simulated seconds (add `&spawn=1` to force a turtle, ray, jellies and octopus, or `&shark=25` to set when the shark arrives). The others are `?film=<species>[&turn=1][&peck=1]` (filmstrip of one fish), `?swimtest`, `?turntest=yellowtang,lion`, `?pitchtest`, `?raytest`, `?rigtest`, `?crawltest`, `?octotest`, `?eeltest&ext=.6`, `?eggtest` (every easter-egg prop on a plain backdrop), `?jellytest` (jelly pulse phases), `?sharklog`, `?bench` (per-stage cost; serve over http) and `?fpsprof` (real-fps sweep that toggles each feature).
 
@@ -75,9 +76,9 @@ Debug and test modes (for development): `?t=30` renders one frame after 30 simul
 
 - **Three parallax depth layers** (far / mid / near), with depth-of-field blur, water fog and a slow side-to-side camera pan.
 - **Fish:** about 20 photo species, drawn as 2.5D sliced bodies (real lateral yaw while swimming; turns swing the head toward the camera with a head-on photo cross-fade where one exists) (tangs, angelfish, moorish idols, clownfish in anemones, lionfish, groupers, parrotfish, wrasse, triggerfish, puffers, anthias and chromis schools, damselfish clouds). They move with heading-based steering, turns, kick-and-glide gaits and body arcs when pitching. Grazers bite the coral (parrotfish leave grit puffs). Everything flees the shark.
-- **Other creatures:** blacktip reef sharks, sea turtles (rigged flippers), manta and eagle rays, moon and golden jellies, moray eels in burrows, an octopus (crawls, camouflages, hides, inks), and crabs, hermit crabs, lobster and shrimp.
+- **Other creatures:** blacktip reef sharks, sea turtles (rigged flippers), manta and eagle rays, moon and golden jellies, moray eels in burrows, an octopus (crawls, camouflages, hides, inks), and crabs, hermit crabs, shrimp and (original look only) a lobster.
 - **Reef:** procedurally generated, with about 40 photo coral and sponge types, rock and sand textures, tall pinnacles, see-through arches and caves.
-- **Light:** god rays, caustics on everything, surface shimmer, fish shadows, passing clouds, a slow midday-to-afternoon cycle and water surge.
+- **Light:** god rays, caustics (original look only), surface shimmer, fish shadows, passing clouds, a slow midday-to-afternoon cycle and water surge.
 - **Easter eggs:** every reef hides two or three sunken objects on the sand (and sometimes one on the middle reef): a treasure chest with spilled coins and a string of pearls, a message in a bottle that rocks in the surge, an anchor with its chain, a cannon, amphorae, a ship's wheel, or an old diving helmet. Roughly 40% of reefs also have a shipwreck in the distance. They're built from photo wood/rust textures, then silted, encrusted with algae and coral and half-buried. Gold and glass catch glints of sun, air escapes from the chest and helmet now and then, and a royal gramma may have moved into the helmet (or the chest). A new set appears every time the reef regenerates.
 
 ## Repository layout
@@ -106,6 +107,7 @@ tools/                   asset pipeline
   make_credits.py        regenerate CREDITS.md
   bake_roku.py           render the Roku app's images with the prototype (drives poc/bake_roku.js in headless Chrome)
   deploy_roku.sh         zip roku/ and sideload it onto a Developer Mode Roku (ROKU_IP, ROKU_PASS)
+  tv_screenshots.sh      install the app build, take README screenshots on the TV, reinstall the screensaver
   sheet.py               contact sheet of PNG cut-outs
 assets_src/
   fish_config.json, coral_config.json   which source photo becomes which asset
@@ -174,9 +176,11 @@ The Roku app lives in `roku/`. It is a SceneGraph/BrightScript port of the proto
 - paler, sharper sand: twice the texture resolution, finer grain, and patches of coral gravel; the foreground bank is in focus instead of blurred and blue
 - caustics were tried as two drifting copies of a light pattern but looked like webs sliding over the reef, so they're off (`caustics:false` in the bake's look settings). Convincing caustics would need an animated loop, which this TV's memory and drawing time can't afford
 
+**In the browser:** the clear look is the prototype's default too, with the same improvements: the 1.25x zoom, the warm colour grade (an SVG filter on the canvas), bigger solo fish that drift nearer and further, the livelier tail beat, the fold-free turn (drawn live, and mirrored for left-to-right turns so the head always leads), true-colour clownfish, solid jellies, no lobster, no caustics, no vignette, the slower pan and the bubble column. It runs at 60 fps on a Mac. The TV-only compromises stay on the TV: fewer species, the frame counts, the jelly cap, one visitor at a time, and the shadow placement (the browser clips shadows to the reef's own outline, so they never fall on the water). The browser's fish shadows, turtles, rays and shark were already drawn live, so they needed no change.
+
 To go back to the original deep-reef look, run `LOOK=reef python3 tools/bake_roku.py` and redeploy. The TV reads everything from `meta.look`, and nothing else changes.
 
-The world is baked at 1.25x zoom (`?zoom=` in the bake), so corals and creatures are larger and natively sharp. Every baked image also gets a warmer colour grade (`?warm=`, default 1; 0 keeps the browser's look), which takes the blue cast off the reef and turns the open water teal. The splash screen, the load cover and the Scene background share one colour, so start-up goes straight from the splash to the reef fading in. Measured on a TCL 65S425 (an entry-level Roku TV), it runs steadily at 30 updates per second, with about 9 ms of script time per update, about 48 fish and about 70 MB of the TV's 84 MB texture memory. Drawing the layered reef alone takes about 22 ms per frame on that TV, so 60 Hz isn't reachable; a steady 30 looks smoother than an uneven 35-40.
+The world is baked at 1.25x zoom (`?zoom=` in the bake), so corals and creatures are larger and natively sharp. Every baked image also gets a warmer colour grade (`?warm=`, default 1; 0 turns it off; the browser applies the same grade), which takes the blue cast off the reef and turns the open water teal. The splash screen, the load cover and the Scene background share one colour, so start-up goes straight from the splash to the reef fading in. Measured on a TCL 65S425 (an entry-level Roku TV), it runs steadily at 30 updates per second, with about 9 ms of script time per update, about 48 fish and about 70 MB of the TV's 84 MB texture memory. Drawing the layered reef alone takes about 22 ms per frame on that TV, so 60 Hz isn't reachable; a steady 30 looks smoother than an uneven 35-40.
 
 **Performance notes (small Rokus):**
 - Fill rate is the limit, so avoid full-screen alpha layers. Snow is about 35 small posters, and the vignette is four edge bands.

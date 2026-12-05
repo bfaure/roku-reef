@@ -9,7 +9,7 @@
 // Driven by tools/bake_roku.py, which receives the POSTs and writes roku/images/.
 function rkPost(name,data,type){const x=new XMLHttpRequest();x.open('POST','/__save?name='+encodeURIComponent(name),false);x.setRequestHeader('Content-Type',type||'text/plain');x.send(data);if(x.status!=200)throw new Error('save failed '+name);}
 function rkLog(s){const x=new XMLHttpRequest();x.open('POST','/__log',false);x.send(String(s));}
-// colour grade applied to everything the Roku shows (?warm=, default 1; 0 = the browser's look): a warmer white balance
+// colour grade applied to everything the Roku shows (?warm=, default 1; 0 = off; the browser shows the same grade, an SVG filter in index.html): a warmer white balance
 // (red up, blue down, like an underwater colour-correction filter) plus a little desaturation of blue-dominant pixels,
 // which takes the blue haze off the reef and creatures and turns the open water a softer teal
 const RK_WARM=+(qs.get('warm')??1);
