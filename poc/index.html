@@ -8,6 +8,14 @@ canvas{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%)}
 </style></head>
 <body>
 <canvas id="c" width="1920" height="1080"></canvas>
+<svg width="0" height="0" style="position:absolute"><filter id="warm" color-interpolation-filters="sRGB" x="0" y="0" width="100%" height="100%">
+  <feColorMatrix id="warmM" in="SourceGraphic" type="matrix" values="1 0 0 0 0 0 1 0 0 0 0 0 1 0 0 0 0 0 1 0" result="w"/>
+  <feColorMatrix in="w" type="matrix" values=".3 .59 .11 0 0 .3 .59 .11 0 0 .3 .59 .11 0 0 0 0 0 1 0" result="g"/>
+  <feColorMatrix in="w" type="matrix" values="0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 -4 4 0 0" result="m"/>
+  <feComponentTransfer in="m" result="m2"><feFuncA id="warmA" type="linear" slope=".25"/></feComponentTransfer>
+  <feComposite in="g" in2="m2" operator="in" result="gm"/>
+  <feMerge><feMergeNode in="w"/><feMergeNode in="gm"/></feMerge>
+</filter></svg>
 <div id="hud"></div><div id="err"></div>
 <script src="assets/fish/fish.js"></script>
 <script src="assets/coral/coral.js"></script>
@@ -29,6 +37,13 @@ function wpick(o){let s=0;for(const k in o)s+=o[k];let r=rng()*s;for(const k in 
 const cv=document.getElementById('c'),ctx=cv.getContext('2d');
 function fit(){const s=Math.min(innerWidth/W,innerHeight/H);cv.style.width=W*s+'px';cv.style.height=H*s+'px';}
 addEventListener('resize',fit);fit();
+// colour grade (?warm=, default 1; 0 = off), the same one the Roku bake applies to every image (poc/bake_roku.js
+// rkGradeRGB): a warmer white balance (red up, blue down) and blue-dominant pixels desaturated by up to 25%, which takes
+// the blue cast off the reef and creatures and turns the open water a softer teal. Applied to the displayed canvas only,
+// so ?t= snapshots in a browser show it while the bake's own reads of the canvas stay ungraded.
+const WARM=+(qs.get('warm')??1);
+if(WARM&&!qs.has('bake')){const k=WARM;document.getElementById('warmM').setAttribute('values',`${1+.22*k} ${.03*k} 0 0 0 0 ${1+.03*k} 0 0 0 0 0 ${1-.16*k} 0 0 0 0 0 1 0`);
+  document.getElementById('warmA').setAttribute('slope',.25*k);cv.style.filter='url(#warm)';}
 const SCR_POOL={};function scr(k,w,h){let c=SCR_POOL[k];if(!c)c=SCR_POOL[k]=document.createElement('canvas');c.width=Math.max(1,Math.ceil(w));c.height=Math.max(1,Math.ceil(h));return c;}
 function mk(w,h){const c=document.createElement('canvas');c.width=w;c.height=h;return c;}
 
@@ -39,7 +54,7 @@ function shade(h,a){const[r,g,b]=hex2rgb(h);const t=a<0?0:255,p=Math.abs(a);retu
 function rgba(h,a){const[r,g,b]=hex2rgb(h);return`rgba(${r},${g},${b},${a})`;}
 function mixc(a,b,t){const A=hex2rgb(a),B=hex2rgb(b);return rgbHex(A[0]+(B[0]-A[0])*t,A[1]+(B[1]-A[1])*t,A[2]+(B[2]-A[2])*t);}
 function waterGrad(c){const g=c.createLinearGradient(0,0,0,H);
-  g.addColorStop(0,'#3aaad6');g.addColorStop(.16,'#1b8cc2');g.addColorStop(.45,'#0e679a');g.addColorStop(.75,'#08436c');g.addColorStop(1,'#042a44');return g;}
+  const w=LOOK.water;g.addColorStop(0,w[0]);g.addColorStop(.16,w[1]);g.addColorStop(.45,w[2]);g.addColorStop(.75,w[3]);g.addColorStop(1,w[4]);return g;}
 
 // ============================================================ caustic texture (tileable worley F2-F1)
 function makeCaustic(sz,n){const c=mk(sz,sz),x=c.getContext('2d'),img=x.createImageData(sz,sz),d=img.data;
@@ -53,6 +68,14 @@ function makeCaustic(sz,n){const c=mk(sz,sz),x=c.getContext('2d'),img=x.createIm
   x.putImageData(img,0,0);const o=mk(sz,sz),ox=o.getContext('2d');ox.filter='blur(1.2px)';ox.drawImage(c,0,0);ox.filter='none';ox.drawImage(c,0,0);return o;}
 
 // ============================================================ procedural textures (tileable value-noise fbm, lit)
+// clear look: dress a sand area (y0 .. H of a band canvas, already clipped): patches of coarse coral gravel masked by
+// the caller's noise, then part-desaturated toward pale coral sand and lifted
+function sandDress(c,n,y0,s,sn,sn2){const S=LOOK.sand,hh=Math.ceil(H-y0);if(hh<=0)return;
+  if(S.rubble&&TEXI.rubble){const rt=photoTex('rubble',1024,[['multiply','#efe6d6',.15]]),pc=mk(n,hh),px=pc.getContext('2d');px.save();const g=S.gravel;px.scale(s*g[0],s*g[1]);px.fillStyle=px.createPattern(rt,'repeat');px.fillRect(0,0,n/(s*g[0]),hh/(s*g[1])+10);px.restore();
+    const mw=Math.ceil(n/8),mh=Math.ceil(hh/8),m2=mk(mw,mh),mx=m2.getContext('2d'),id=mx.createImageData(mw,mh);
+    for(let Y=0;Y<mh;Y++)for(let X=0;X<mw;X++){const v=sn(X*8*.8,Y*8*2.6+400)*.65+sn2(X*8,Y*8*2+90)*.35,ii=(Y*mw+X)*4;id.data[ii+3]=clamp((v-.47)*4.5,0,1)*255*S.rubble;}
+    mx.putImageData(id,0,0);px.globalCompositeOperation='destination-in';px.imageSmoothingQuality='high';px.drawImage(m2,0,0,n,hh);c.drawImage(pc,0,y0);pc.width=rt.width=m2.width=0;}
+  c.globalCompositeOperation='saturation';c.fillStyle=`rgba(128,128,128,${S.desat})`;c.fillRect(0,y0,n,hh);c.globalCompositeOperation='source-over';}
 function makeNoise(sz,cell,seedOff){const n=Math.ceil(sz/cell),g=new Float32Array(n*n);for(let i=0;i<g.length;i++)g[i]=rng();
   return(x,y)=>{const fx=x/cell,fy=y/cell,x0=Math.floor(fx),y0=Math.floor(fy),tx=fx-x0,ty=fy-y0,sx=tx*tx*(3-2*tx),sy=ty*ty*(3-2*ty);
     const a=g[((y0%n+n)%n)*n+((x0%n+n)%n)],b=g[((y0%n+n)%n)*n+(((x0+1)%n+n)%n)],c=g[(((y0+1)%n+n)%n)*n+((x0%n+n)%n)],d=g[(((y0+1)%n+n)%n)*n+(((x0+1)%n+n)%n)];
@@ -88,6 +111,43 @@ const BANDS=[
   {name:'mid', par:.62,scale:.68,fog:.3,blur:1.1,reefTop:.68,rock:'#6a5a6e'},
   {name:'near',par:1.0,scale:1.0,fog:.05,reefTop:.76,rock:'#75605e'},
 ];
+// ============================================================ LOOK presets (?look=reef|clear)
+// reef: the original deep-reef look (three hazy layers wall to wall). clear: modelled on what makes a bright aquarium read
+// well on a TV: no distant reef, the reef line lower so the top of the screen is open water, the mid layer crisp,
+// fewer but bigger corals, brighter water and sand, fewer and bigger fish. Every change is a field here, so switching
+// back is ?look=reef (the Roku bake takes the same parameter: LOOK=reef python3 tools/bake_roku.py).
+const LOOKS={
+  reef:{name:'reef',water:['#3aaad6','#1b8cc2','#0e679a','#08436c','#042a44'],topMin:.32,coral:{scale:1,crestGap:1,faceGap:1,clumpDiv:1},
+    coralTint:['#c4e2e6',.45],coralSat:[.72,.88],coralRim:.55,topLight:0,fishGrade:{sat:.78,top:.10,topCol:'235,250,255',bot:.42,blue:.09,rim:.4},sand:null,fgSharp:null,sandLift:0,rockShade:.6,structs:null,pop:null},
+  clear:{name:'clear',water:['#6fd0ee','#45b6e0','#2794c6','#176fa2','#0d5683'],topMin:.42,coral:{scale:1.3,crestGap:1.45,faceGap:1.35,clumpDiv:1.2},
+    coralTint:['#e2f0f0',.25],coralSat:[.9,1.02],coralRim:.3,
+    // sunlight from above: tops of corals and of the rock ridge lit warmer & brighter (Aquatic Life's look)
+    topLight:.32,
+    // fish photos vivid like an aquarium: near-full saturation, much less belly darkening & blue wash, light on top
+    fishGrade:{sat:.97,top:.2,topCol:'255,250,236',bot:.2,blue:.03,rim:.18,
+      // per-photo fixes: clown_b has true colours but is shot much darker than the other fish photos
+      fix:{clown_b:'brightness(1.45) saturate(1.08)'}},
+    // sand: twice the texture resolution and finer grain, paler (part-desaturated), with patches of coral gravel; the blue
+    // haze where sand meets water reduced. fgSharp: the foreground bank in focus, less blue, less darkened
+    sand:{res:1024,scale:[.5,.23],desat:.45,rubble:.75,gravel:[.27,.14],haze:.3,fgPebble:[.33,.21]},fgSharp:{blur:.5,tint:.35,mult:'#dde6e8',dark:.22,desat:.35,lift:.18},
+    sandLift:.3,rockShade:.42,structs:{near:[1,1],mid:[1,2]},
+    bands:{far:{noReef:true},mid:{fog:.1,blur:.25,reefTop:.75},near:{fog:.02,reefTop:.82}},
+    pop:{mid:{schools:[['anthias',[8,12]]],solo:3},near:{schools:[[null,[7,9]]],solo:5},cloud:{near:1,mid:0,n:[5,7]}},
+    // tuned on the TV and brought back here (the TV's own share is RL in poc/bake_roku.js):
+    //  zoom: the world 1.25x larger (the bake does the same); soloSz: bigger solo fish per band; depth: solo fish in the
+    //  near reef drift nearer & further (+-17% size over 25-45 s, hazier when further); swimK: livelier tail beat;
+    //  turn: 'squash' turns without the fold at the hinge; photo: preferred photo per species (clown_a has a green-cyan
+    //  cast); crawlW: crawler weights (the spiny lobster's head-on photo reads as a spider); jellySolid: jellies with
+    //  body instead of glassy; column: a steady bubble stream from a vent; caustics off (they read as webs sliding over
+    //  the reef); no vignette; a slower camera pan
+    zoom:1.25,soloSz:{near:[1.15,1.4],mid:[1,1.2]},depth:.17,swimK:1.25,turn:'squash',photo:{clown:'clown_b'},
+    crawlW:{crab_a:3,crab_b:3,crab_c:0,hermit_a:2,lobster_a:0,shrimp_a:1},jellySolid:true,column:true,caustics:false,vignette:false,panSpeed:.4},
+};
+// default: the clear look (what the TV shows); ?look=reef for the original
+const LOOK=LOOKS[qs.get('look')]||LOOKS.clear,BAKE=qs.has('bake');
+if(LOOK.bands)for(const b of BANDS)Object.assign(b,LOOK.bands[b.name]||{});
+// (the Roku bake applies its own zoom, ?zoom= default 1.25, to every look)
+if(LOOK.zoom&&!BAKE)for(const b of BANDS)b.scale*=LOOK.zoom;
 const CORAL_COLS=['#9b55b8','#e86a9a','#f08a5d','#e8c547','#5fb37a','#c9a27a','#3fb0b0','#d94f4f','#b9a6e0','#ff9fb8','#7fd0a0','#e05a8a'];
 
 // ---------- coral painters (static)
@@ -143,21 +203,27 @@ function starfish(c,x,y,s,col){c.save();c.translate(x,y);c.scale(1,.45);c.rotate
 // ---------- photo coral
 const CIMG={};
 function coralGroups(){const g={};for(const k in (window.CORAL_ASSETS||{}))if(CIMG[k])(g[CORAL_ASSETS[k].kind]=g[CORAL_ASSETS[k].kind]||[]).push(k);return g;}
-function bakeCoral(key,wid,hgt,flip,hue,vivid){const c=mk(Math.ceil(wid),Math.ceil(hgt)),x=c.getContext('2d');x.filter=vivid?'saturate(1.05) brightness(1.12)':`hue-rotate(${hue||0}deg) saturate(${rr(.72,.88)})`;
-  if(flip){x.translate(wid,0);x.scale(-1,1);}x.drawImage(CIMG[key],0,0,wid,hgt);x.setTransform(1,0,0,1,0,0);x.filter='none';
-  x.globalCompositeOperation='source-atop';const g=x.createLinearGradient(0,0,0,hgt);g.addColorStop(0,'rgba(120,200,230,.10)');g.addColorStop(.6,'rgba(20,90,130,.10)');g.addColorStop(1,'rgba(5,25,40,.45)');
+function bakeCoral(key,wid,hgt,flip,hue,vivid){const c=mk(Math.ceil(wid),Math.ceil(hgt)),x=c.getContext('2d'),isFan=CORAL_ASSETS[key]&&CORAL_ASSETS[key].kind=='fan';x.filter=vivid?'saturate(1.05) brightness(1.12)':isFan?`hue-rotate(${hue||0}deg) saturate(1.35) contrast(1.12)`:`hue-rotate(${hue||0}deg) saturate(${rr(LOOK.coralSat[0],LOOK.coralSat[1])})`;
+  if(flip){x.translate(wid,0);x.scale(-1,1);}x.drawImage(CIMG[key],0,0,wid,hgt);x.setTransform(1,0,0,1,0,0);x.filter='none';if(isFan)fanLattice(x,c.width,c.height);
+  x.globalCompositeOperation='source-atop';const g=x.createLinearGradient(0,0,0,hgt);g.addColorStop(0,'rgba(120,200,230,.10)');g.addColorStop(.6,'rgba(20,90,130,.10)');g.addColorStop(1,`rgba(5,25,40,${LOOK.coralTint[1]})`);
   x.fillStyle=g;x.fillRect(0,0,wid,hgt);
-  {const M=scr('bakeCoral2',c.width,c.height),mx=M.getContext('2d');mx.drawImage(c,0,0);mx.globalCompositeOperation='multiply';mx.fillStyle='#c4e2e6';mx.fillRect(0,0,M.width,M.height);mx.globalCompositeOperation='destination-in';mx.drawImage(c,0,0);
+  {const M=scr('bakeCoral2',c.width,c.height),mx=M.getContext('2d');mx.drawImage(c,0,0);mx.globalCompositeOperation='multiply';mx.fillStyle=LOOK.coralTint[0];mx.fillRect(0,0,M.width,M.height);mx.globalCompositeOperation='destination-in';mx.drawImage(c,0,0);
    x.globalCompositeOperation='copy';x.drawImage(M,0,0);x.globalCompositeOperation='source-over';}
   x.globalCompositeOperation='source-atop';x.globalAlpha=.07;x.fillStyle='#1b6f95';x.fillRect(0,0,wid,hgt);x.globalAlpha=1;
   {const r=Math.max(2,Math.min(wid,hgt)*.035),E=scr('bakeCoral3',c.width,c.height),ex=E.getContext('2d');ex.fillStyle='#2c86ad';ex.fillRect(0,0,E.width,E.height);
    ex.globalCompositeOperation='destination-out';ex.filter=`blur(${r}px)`;ex.drawImage(c,0,0);ex.filter='none';
-   x.globalCompositeOperation='source-atop';x.globalAlpha=.55;x.drawImage(E,0,0);x.globalAlpha=1;}
+   x.globalCompositeOperation='source-atop';x.globalAlpha=LOOK.coralRim;x.drawImage(E,0,0);x.globalAlpha=1;}
   // form shading from the silhouette (sun above-left): inner shadow on lower-right edges, inner highlight on upper-left, base occlusion
   {const r=Math.max(3,Math.min(wid,hgt)*.08),o=r*.7,W2=c.width,H2=c.height,sil=scr('bakeCoral4',W2,H2),sx=sil.getContext('2d');sx.filter=`blur(${r}px)`;sx.drawImage(c,0,0);sx.filter='none';
    const D=scr('bakeCoral5',W2,H2),dx=D.getContext('2d');dx.fillStyle='rgb(2,12,20)';dx.fillRect(0,0,W2,H2);dx.globalCompositeOperation='destination-out';dx.drawImage(sil,-o,-o);
    const Lt=scr('bakeCoral6',W2,H2),lx=Lt.getContext('2d');lx.fillStyle='rgb(225,242,248)';lx.fillRect(0,0,W2,H2);lx.globalCompositeOperation='destination-out';lx.drawImage(sil,o,o);
    x.globalCompositeOperation='source-atop';x.globalAlpha=.5;x.drawImage(D,0,0);x.globalAlpha=.22;x.drawImage(Lt,0,0);x.globalAlpha=1;
+   // sunlight on the top: the upper part warmer & brighter, fading out by mid-height
+   // (soft-light keeps the coral's own colour while brightening it; done on a copy, then cut back to the silhouette)
+   if(LOOK.topLight){const TL=scr('bakeCoralTL',W2,H2),tx=TL.getContext('2d');tx.globalCompositeOperation='copy';tx.drawImage(c,0,0);
+     const tg=tx.createLinearGradient(0,0,0,H2*.62);tg.addColorStop(0,`rgba(255,248,232,${Math.min(1,LOOK.topLight*2)})`);tg.addColorStop(1,'rgba(255,248,232,0)');
+     tx.globalCompositeOperation='soft-light';tx.fillStyle=tg;tx.fillRect(0,0,W2,H2*.62);tx.globalCompositeOperation='screen';tx.globalAlpha=LOOK.topLight*.4;tx.fillRect(0,0,W2,H2*.62);tx.globalAlpha=1;
+     tx.globalCompositeOperation='destination-in';tx.drawImage(c,0,0);x.globalCompositeOperation='copy';x.drawImage(TL,0,0);x.globalCompositeOperation='source-atop';}
    const ao=x.createLinearGradient(0,hgt*.55,0,hgt);ao.addColorStop(0,'rgba(0,10,18,0)');ao.addColorStop(1,'rgba(0,10,18,.4)');x.fillStyle=ao;x.fillRect(0,0,wid,hgt);x.globalCompositeOperation='source-over';}
   // feather the base so it settles into the rock instead of ending in a cut line
   x.globalCompositeOperation='destination-out';const f=x.createLinearGradient(0,hgt*.82,0,hgt);f.addColorStop(0,'rgba(0,0,0,0)');f.addColorStop(1,'rgba(0,0,0,.95)');x.fillStyle=f;x.fillRect(0,hgt*.8,wid,hgt*.2);return c;}
@@ -168,11 +234,11 @@ function placePhotoCorals(b,c,sandLine){const G=coralGroups(),s=b.scale,n=b.widt
   const mkItem=(kind,x,y,sc)=>{const key=pick(G[kind]),A=CORAL_ASSETS[key],hgt=A.h*s*sc,wid=hgt*A.w/A.hp;return{kind,key,x,y,hgt,wid,flip:rng()<.5,hue:rng()<.6?rr(-25,25):0,ph:rr(0,TAU)};};
   // crest row: the big silhouettes that break the skyline
   for(let x=rr(0,80)*s;x<n;){const t=b.top(x);if(t>sandLine){x+=rr(30,80)*s;continue;}
-    const it=mkItem(wpick(W8),x,t+rr(6,26)*s,rr(.7,1.3));if(!clear(it)){x+=40*s;continue;}
-    ((it.kind=='fan'||it.kind=='soft')&&b.name!='far'?b.sway:stat).push(it);x+=it.wid*rr(.35,.75)+rr(0,40)*s;}
+    const it=mkItem(wpick(W8),x,t+rr(6,26)*s,rr(.7,1.3)*LOOK.coral.scale);if(!clear(it)){x+=40*s;continue;}
+    ((it.kind=='fan'||it.kind=='soft')&&b.name!='far'?b.sway:stat).push(it);x+=(it.wid*rr(.35,.75)+rr(0,40)*s)*LOOK.coral.crestGap;}
   // reef face rows: smaller sponges / hard coral lower down, gives the slope depth
   const face=Object.keys(W8).filter(k=>k=='sponge'||k=='hard');
-  if(face.length)for(let x=rr(0,60)*s;x<n;x+=rr(49,117)*s){const t=b.top(x),y=t+rr(60,300)*s;if(t>sandLine||y>H+30)continue;const it=mkItem(pick(face),x,y,rr(.55,.95));if(clear(it))stat.push(it);}
+  if(face.length)for(let x=rr(0,60)*s;x<n;x+=rr(49,117)*s*LOOK.coral.faceGap){const t=b.top(x),y=t+rr(60,300)*s;if(t>sandLine||y>H+30)continue;const it=mkItem(pick(face),x,y,rr(.55,.95)*Math.sqrt(LOOK.coral.scale));if(clear(it))stat.push(it);}
   // structures: encrust their walls so they read as coral bommies, not bare rock
   const enc=[...(G.hard||[]),...(G.sponge||[]),...(G.soft||[])];
   for(const st of (b.structs||[]))for(let i=0;i<(st.wb*2*(st.floor-st.topY))/(55*55*s*s);i++){const x=st.cx+rr(-.92,.92)*st.wb,t=b.top(x),y=t+rr(15,Math.max(20,st.floor-t+60*s));
@@ -181,7 +247,7 @@ function placePhotoCorals(b,c,sandLine){const G=coralGroups(),s=b.scale,n=b.widt
   // rubble: many small coral bits encrusting the rock face so little bare rock shows
   const rub=[...(G.hard||[]),...(G.sponge||[])];
   // coral grows in clumps: cluster centres on the slope, each with several overlapping colonies; bare rock & rubble between
-  if(rub.length)for(let ci=0;ci<n/((b.name=='far'?190:130)*s);ci++){const cx0=rr(0,n),t0=b.top(cx0),cy0=t0+rr(30,Math.max(40,(H-t0)*.9));if(t0>sandLine||cy0>H+10)continue;
+  if(rub.length)for(let ci=0;ci<n/((b.name=='far'?190:130)*s*LOOK.coral.clumpDiv);ci++){const cx0=rr(0,n),t0=b.top(cx0),cy0=t0+rr(30,Math.max(40,(H-t0)*.9));if(t0>sandLine||cy0>H+10)continue;
     const R=rr(50,130)*s,m=ri(3,8);for(let j=0;j<m;j++){const x=cx0+rr(-1,1)*R,t=b.top(x),y=Math.max(t+20*s,cy0+rr(-.45,.45)*R);if(t>sandLine||y>H+10)continue;
       const key=pick(rub),A=CORAL_ASSETS[key],sc=rr(.2,.5)*(1+.5*(y-t)/(H-t))*(j==0?1.3:1),hgt=A.h*s*sc,wid=hgt*A.w/A.hp,
         it={kind:'rubble',key,x,y,hgt,wid,flip:rng()<.5,hue:rr(-30,30),ph:0,dark:clamp((y-t)/(H-t),0,1)*.45};if(clear(it))stat.push(it);}}
@@ -199,6 +265,14 @@ function placePhotoCorals(b,c,sandLine){const G=coralGroups(),s=b.scale,n=b.widt
         c.save();c.translate(x,y);c.scale(1,sq);c.rotate(rot);c.drawImage(bc,-wd/2,-sz/2);c.restore();break;}}}
   for(const it of b.sway)it.cv=bakeCoral(it.key,it.wid,it.hgt,it.flip,it.hue);
   b.sway.sort((a,b)=>a.y-b.y);return true;}
+// sea fan mesh: the photo cut-outs are solid (subject lifting fills the gaps), so punch the lattice back in:
+// small holes elongated along the branches (radial from the holdfast), none near the thick trunk, a few torn bigger gaps
+function fanLattice(x,w,h){const M=scr('fanLat',w,h),m=M.getContext('2d');m.fillStyle='#000';m.fillRect(0,0,w,h);m.globalCompositeOperation='destination-out';
+  const ox=w/2,oy=h*1.02,cell=Math.max(2.4,Math.min(w,h)*.02);let row=0;
+  for(let y=0;y<h;y+=cell*.78,row++)for(let X=(row%2)*cell*.5;X<w;X+=cell){const px=X+rr(-.3,.3)*cell,py=y+rr(-.25,.25)*cell,d=Math.hypot(px-ox,py-oy)/h;if(d<.16)continue;
+    const r=cell*rr(.26,.4)*Math.min(1,(d-.16)*5);m.fillStyle=`rgba(0,0,0,${rr(.75,1)})`;m.beginPath();m.ellipse(px,py,r*1.6,r,Math.atan2(py-oy,px-ox),0,TAU);m.fill();}
+  for(let i=0;i<ri(1,4);i++){const px=rr(.15,.85)*w,py=rr(.1,.6)*h,r=cell*rr(1.5,3.5);m.fillStyle='rgba(0,0,0,.85)';m.beginPath();m.ellipse(px,py,r*1.4,r,rr(0,TAU),0,TAU);m.fill();}
+  x.globalCompositeOperation='destination-in';x.drawImage(M,0,0);x.globalCompositeOperation='source-over';}
 // sway warp: horizontal strips displaced more toward the top (rooted at the base)
 function drawSway(c,cv,sx,sy,wid,hgt,ph,amp){const N=14,sh=cv.height/N;
   for(let j=0;j<N;j++){const v=j/N,k=Math.pow(1-v,1.6),dx=((Math.sin(T*.7+ph+v*1.2)*.8+Math.sin(T*1.7+ph*2)*.2)*.6+SURGE*(1-v*.3))*amp*hgt*k;
@@ -273,7 +347,7 @@ function coralShadow(c,bc,x,y,wid,hgt,s){const q=4,sw=Math.max(4,Math.ceil(bc.wi
   c.restore();}
 // ---------- band generation
 function genBand(b){
-  b.width=Math.ceil(W+PAN*b.par+200);const n=b.width,s=b.scale;
+  b.width=Math.ceil(W+PAN*b.par+200);const n=b.width,s=b.scale;b.sandLT=null;b.sandB0=null;
   const base=H*b.reefTop;
   const waves=[0,1,2,3].map(i=>({a:rr(8,22)*(i+1)*s,f:rr(.6,1.4)*.0022/(i*.8+1),p:rr(0,TAU)}));
   const mounds=[...Array(ri(5,9))].map(()=>({c:rr(0,n),w:rr(120,380)*s,h:rr(40,170)*s}));
@@ -281,14 +355,14 @@ function genBand(b){
   b.topArr=new Float32Array(n);
   for(let x=0;x<n;x++){let y=base;for(const w of waves)y+=w.a*Math.sin(x*w.f+w.p);
     for(const m of mounds)y-=m.h*Math.exp(-(((x-m.c)/m.w)**2));for(const g of gaps)y+=g.h*Math.exp(-(((x-g.c)/g.w)**2));
-    b.topArr[x]=clamp(y,H*.32,H*.98);}
+    b.topArr[x]=clamp(y,H*LOOK.topMin,H*.98);}
   b.top=x=>b.topArr[clamp(Math.round(x),0,n-1)];
   {const r1=makeNoise(n,Math.round(70*s)+4),r2=makeNoise(n,Math.round(22*s)+3),r3=makeNoise(n,Math.round(8*s)+2),amp=(b.name=='near'?1.3:1)*s;
    for(let x=0;x<n;x++)b.topArr[x]+=((r1(x,7)-.5)*20+(r2(x,13)-.5)*10+(r3(x,29)-.5)*4.5)*amp;
    for(let i=0;i<n/(150*s);i++){const cx=rr(0,n),w=rr(14,46)*s,hh=rr(8,28)*s;for(let x=Math.max(0,Math.floor(cx-w));x<Math.min(n,cx+w);x++){const q=1-((x-cx)/w)**2;if(q>0)b.topArr[x]-=hh*Math.pow(q,.6)*(.85+.3*r3(x,3));}}}
   // ---- tall structures: pinnacles, arches (see-through), caves. Built into the heightmap so corals cover them naturally.
   b.structs=[];b.voids=[];b.holes=[];b.cloud=[];
-  {const nS=b.name=='near'?ri(1,2):ri(1,3),edgeN=makeNoise(n,40*s+8);
+  {const sr=LOOK.structs&&LOOK.structs[b.name],nS=sr?ri(sr[0],sr[1]):b.name=='near'?ri(1,2):ri(1,3),edgeN=makeNoise(n,40*s+8);
    for(let i=0;i<nS;i++){let cx,ok=false;for(let k=0;k<30&&!ok;k++){cx=rr(260,n-260);ok=b.structs.every(o=>Math.abs(o.cx-cx)>800*s);}if(!ok)continue;
      const kind=b.name=='far'?wpick({pinnacle:3,arch:2}):wpick({pinnacle:4,arch:3,cave:2});
      const topY=H*(kind=='cave'?rr(.38,.52):rng()<.3?rr(.2,.3):rr(.3,.46)),floor=b.top(cx);if(floor-topY<120*s)continue;
@@ -304,15 +378,44 @@ function genBand(b){
   // sand floor
   const sandY=H*(b.reefTop+.1);
   {const sn=makeNoise(n,Math.round(60*s)+5),sn2=makeNoise(n,Math.round(15*s)+3);c.save();c.beginPath();c.moveTo(0,H);for(let x=0;x<=n;x+=4)c.lineTo(x,sandY+((sn(x,3)-.5)*26+(sn2(x,9)-.5)*8)*s);c.lineTo(n,H);c.closePath();c.clip();
-   c.save();c.translate(0,sandY-20*s);c.scale(s*1.2,s*.55);c.fillStyle=c.createPattern(SAND_TEX,'repeat');c.fillRect(0,0,n/(s*1.2),(H-sandY+20*s)/(s*.55)+10);c.restore();
-   const hz=c.createLinearGradient(0,sandY-20*s,0,sandY+70*s);hz.addColorStop(0,'rgba(14,103,154,.75)');hz.addColorStop(1,'rgba(14,103,154,0)');c.fillStyle=hz;c.fillRect(0,sandY-20*s,n,90*s);c.restore();}
+   {const ks=LOOK.sand?LOOK.sand.scale:[1.2,.55];c.save();c.translate(0,sandY-20*s);c.scale(s*ks[0],s*ks[1]);c.fillStyle=c.createPattern(SAND_TEX,'repeat');c.fillRect(0,0,n/(s*ks[0]),(H-sandY+20*s)/(s*ks[1])+10);c.restore();}
+   if(LOOK.sand)sandDress(c,n,sandY-20*s,s,sn,sn2);
+   const hz=c.createLinearGradient(0,sandY-20*s,0,sandY+70*s);hz.addColorStop(0,`rgba(14,103,154,${LOOK.sand?LOOK.sand.haze:.75})`);hz.addColorStop(1,'rgba(14,103,154,0)');c.fillStyle=hz;c.fillRect(0,sandY-20*s,n,90*s);
+   if(LOOK.sandLift){c.globalCompositeOperation='screen';c.fillStyle=`rgba(255,246,228,${LOOK.sandLift})`;c.fillRect(0,sandY-20*s,n,H-sandY+20*s);c.globalCompositeOperation='source-over';}
+   c.restore();}
   let g=c.createLinearGradient(0,sandY,0,H);g.addColorStop(0,'rgba(20,60,90,.35)');g.addColorStop(.4,'rgba(0,0,0,0)');g.addColorStop(1,'rgba(30,20,10,.25)');c.fillStyle=g;c.fillRect(0,sandY,n,H-sandY);
   // rock body
   c.beginPath();c.moveTo(0,H);for(let x=0;x<=n;x+=4)c.lineTo(x,b.top(x));c.lineTo(n,H);c.closePath();
   c.save();c.clip();c.save();c.scale(s*.9,s*.9);c.fillStyle=c.createPattern(ROCK_TEX,'repeat');c.fillRect(0,0,n/(s*.9),H/(s*.9));c.restore();
   // depth shading: lit crest, darker crevices toward the base, and a soft rim along the top edge
-  g=c.createLinearGradient(0,base-180*s,0,H);g.addColorStop(0,'rgba(120,200,230,.12)');g.addColorStop(.35,'rgba(0,0,0,0)');g.addColorStop(1,'rgba(0,15,30,.6)');c.fillStyle=g;c.fillRect(0,0,n,H);
+  g=c.createLinearGradient(0,base-180*s,0,H);g.addColorStop(0,'rgba(120,200,230,.12)');g.addColorStop(.35,'rgba(0,0,0,0)');g.addColorStop(1,`rgba(0,15,30,${LOOK.rockShade})`);c.fillStyle=g;c.fillRect(0,0,n,H);
   c.strokeStyle='rgba(175,225,240,.16)';c.lineWidth=5*s;c.beginPath();for(let x=0;x<=n;x+=3)c.lineTo(x,b.top(x)+3*s);c.stroke();
+  // sunlight along the ridge: a broad soft warm band just under the top edge of the rock (clear look)
+  if(LOOK.topLight){c.save();c.filter=`blur(${Math.round(22*s)}px)`;c.globalCompositeOperation='screen';c.strokeStyle=`rgba(255,240,214,${LOOK.topLight*1.1})`;c.lineWidth=110*s;
+    c.beginPath();for(let x=0;x<=n;x+=6)c.lineTo(x,b.top(x)+34*s);c.stroke();c.restore();}
+  // big-scale colour: coralline pink crusts, olive turf, dark sponge/shadow patches (breaks up the bare rock and the texture tiling)
+  {const q=Math.max(8,Math.round(18*s)),qw=Math.ceil(n/q),qh=Math.ceil(H/q),nb=makeNoise(Math.max(qw,qh),Math.max(3,Math.round(9/s))),nb2=makeNoise(Math.max(qw,qh),3),B=mk(qw,qh),bx=B.getContext('2d'),id=bx.createImageData(qw,qh),d=id.data;
+   for(let y=0;y<qh;y++)for(let X=0;X<qw;X++){const v=nb(X,y)*.7+nb2(X,y)*.3,v2=nb(X+31,y+57),i=(y*qw+X)*4;
+     if(v>.62){d[i]=190;d[i+1]=128;d[i+2]=148;d[i+3]=clamp((v-.62)*4,0,1)*110;}else if(v<.34){d[i]=105;d[i+1]=118;d[i+2]=62;d[i+3]=clamp((.34-v)*4,0,1)*120;}
+     else if(v2>.66){d[i]=12;d[i+1]=16;d[i+2]=18;d[i+3]=clamp((v2-.66)*4,0,1)*110;}}
+   bx.putImageData(id,0,0);c.save();c.globalCompositeOperation='soft-light';c.imageSmoothingQuality='high';c.drawImage(B,0,0,n,H);c.globalCompositeOperation='source-over';c.globalAlpha=.16;c.drawImage(B,0,0,n,H);c.restore();B.width=0;}
+  // relief: boulder-scale bumps & hollows on the face, lit by the sun from a low-res heightfield (the photo texture only has fine detail)
+  {const q=Math.max(6,Math.round(12*s)),qw=Math.ceil(n/q)+2,qh=Math.ceil(H/q)+2,sz=Math.max(qw,qh),h1=makeNoise(sz,11),h2=makeNoise(sz,5),h3=makeNoise(sz,2),hf=new Float32Array(qw*qh);
+   for(let y=0;y<qh;y++)for(let X=0;X<qw;X++)hf[y*qw+X]=h1(X,y)*.6+h2(X,y)*.3+h3(X,y)*.1;
+   const B=mk(qw,qh),bx=B.getContext('2d'),id=bx.createImageData(qw,qh),d=id.data,A=70*s/q,Lv=[-.35,-.85,.4],ln=Math.hypot(...Lv),L0=Lv.map(v=>v/ln);
+   for(let y=1;y<qh-1;y++)for(let X=1;X<qw-1;X++){const hv=hf[y*qw+X],gx=(hf[y*qw+X+1]-hf[y*qw+X-1])*A*.5,gy=(hf[(y+1)*qw+X]-hf[(y-1)*qw+X])*A*.5,nl=Math.hypot(gx,gy,1),
+     r=Math.max(0,(-gx*L0[0]-gy*L0[1]+L0[2])/nl)/L0[2],cav=clamp((.42-hv)*3,0,1),i=(y*qw+X)*4;
+     if(r<1){d[i]=0;d[i+1]=8;d[i+2]=14;d[i+3]=clamp((1-r)*.6+cav*.25,0,.7)*255;}else{d[i]=200;d[i+1]=235;d[i+2]=245;d[i+3]=clamp((r-1)*.3-cav*.2,0,.3)*255;}}
+   bx.putImageData(id,0,0);c.imageSmoothingQuality='high';c.drawImage(B,0,0,qw*q,qh*q);B.width=0;}
+  // shelves: the face is built of ledges; each has a sunlit lip, a crack, and a soft shadow under the overhang
+  {const ln=makeNoise(n,Math.round(40*s)+4),nL=Math.round(n/((b.name=='far'?420:240)*s));
+   for(let i=0;i<nL;i++){const cx=rr(0,n),len=rr(140,460)*s,t0=b.top(cx),y0=t0+rr(45,Math.max(55,(H-t0)*.8));if(y0>H-25*s||t0>sandY)continue;
+     const pts=[];for(let k=0;k<=28;k++){const u=k/28,X=cx-len/2+u*len;pts.push([X,Math.max(b.top(X)+20*s,y0+Math.sin(u*Math.PI*1.5+i)*8*s+(ln(X,i*29)-.5)*22*s)]);}
+     // drawn in a small scratch canvas: a ctx.filter blur on the full band canvas costs a whole-canvas pass per stroke
+     const ys=pts.map(p=>p[1]),bx0=Math.floor(cx-len/2-30*s),by0=Math.floor(Math.min(...ys)-30*s),L=scr('ledge',len+60*s,Math.max(...ys)-by0+50*s),lx=L.getContext('2d');lx.translate(-bx0,-by0);
+     const along=(rgb,a)=>{const g=lx.createLinearGradient(cx-len/2,0,cx+len/2,0);g.addColorStop(0,`rgba(${rgb},0)`);g.addColorStop(.2,`rgba(${rgb},${a})`);g.addColorStop(.8,`rgba(${rgb},${a})`);g.addColorStop(1,`rgba(${rgb},0)`);return g;};
+     const line=(dy,w,col,bl)=>{lx.save();if(bl)lx.filter=`blur(${bl}px)`;lx.strokeStyle=col;lx.lineWidth=w;lx.lineCap='round';lx.lineJoin='round';lx.beginPath();pts.forEach(([X,Y],k)=>k?lx.lineTo(X,Y+dy):lx.moveTo(X,Y+dy));lx.stroke();lx.restore();};
+     line(10*s,18*s,along('0,8,14',.55),7*s);line(1.5*s,3*s,along('0,5,9',.45),.9*s);line(-2.5*s,4*s,along('195,232,240',.22),1.4*s);c.drawImage(L,bx0,by0);}}
   // side lighting on tall structures (sun from the left), plus a lit crown
   for(const st of b.structs){const sg=c.createLinearGradient(st.cx-st.wb,0,st.cx+st.wb,0);sg.addColorStop(0,'rgba(160,225,245,0)');sg.addColorStop(.18,'rgba(160,225,245,.12)');sg.addColorStop(.48,'rgba(0,0,0,0)');sg.addColorStop(.8,'rgba(0,10,25,.38)');sg.addColorStop(1,'rgba(0,10,25,0)');
     c.fillStyle=sg;c.fillRect(st.cx-st.wb,0,st.wb*2,H);const vg=c.createRadialGradient(st.cx-st.wt*.3,st.topY,10,st.cx,st.topY,st.wb);vg.addColorStop(0,'rgba(170,230,250,.16)');vg.addColorStop(1,'rgba(170,230,250,0)');c.fillStyle=vg;c.fillRect(st.cx-st.wb,st.topY-st.wb,st.wb*2,st.wb*2);}
@@ -330,11 +433,13 @@ function genBand(b){
       c.save();openPath(o);c.clip();const ig=c.createLinearGradient(0,o.bot-o.h,0,o.bot);ig.addColorStop(0,'rgba(0,10,20,.0)');ig.addColorStop(1,'rgba(0,10,20,.0)');c.restore();}
     else{c.save();openPath(o);c.clip();const cg=c.createRadialGradient(o.x,o.bot-o.h*.4,4,o.x,o.bot-o.h*.4,o.w*.75);cg.addColorStop(0,'#01060a');cg.addColorStop(.45,'#03121c');cg.addColorStop(.8,'rgba(8,34,48,.92)');cg.addColorStop(1,'rgba(20,60,80,.6)');c.fillStyle=cg;c.fillRect(o.x-o.w,o.bot-o.h*1.5,o.w*2,o.h*2);c.restore();}}
   // pale sand bed on the true sea floor, in front of the rock base
-  if(b.name!='far'&&TEXI.sand_a){const sn=makeNoise(n,Math.round(140*s)+5),sn2=makeNoise(n,Math.round(30*s)+3),base0=H-(b.name=='near'?rr(.06,.09):.05)*H,lt=photoTex(rng()<.5?'sand_a':'sand_b',512,[['screen','#efe6d2',.18],['multiply','#b9c4c0',.35]]);
+  if(b.name!='far'&&TEXI.sand_a){const sn=makeNoise(n,Math.round(140*s)+5),sn2=makeNoise(n,Math.round(30*s)+3),base0=H-(b.name=='near'?rr(.06,.09):.05)*H,lt=photoTex(rng()<.5?'sand_a':'sand_b',LOOK.sand?LOOK.sand.res:512,[['screen','#efe6d2',.18],['multiply','#b9c4c0',.35]]);b.sandLT=lt;b.sandB0=base0;b.sandK=LOOK.sand?.5:1;
     const edge=x=>base0+((sn(x,4)-.5)*55+(sn2(x,8)-.5)*12)*s;
     c.save();c.beginPath();c.moveTo(0,H);for(let x=0;x<=n;x+=4)c.lineTo(x,Math.max(edge(x),Math.min(b.top(x)+6*s,H)));c.lineTo(n,H);c.closePath();c.clip();
-    c.save();c.translate(0,base0-60*s);c.scale(s*.6,s*.3);c.fillStyle=c.createPattern(lt,'repeat');c.fillRect(0,0,n/(s*.6),(H-base0+60*s)/(s*.3)+4);c.restore();
-    const sg=c.createLinearGradient(0,base0-60*s,0,H);sg.addColorStop(0,'rgba(10,60,90,.6)');sg.addColorStop(.3,'rgba(10,60,90,.18)');sg.addColorStop(1,'rgba(10,35,50,.3)');c.fillStyle=sg;c.fillRect(0,base0-70*s,n,H);
+    {const k=LOOK.sand?.5:1;c.save();c.translate(0,base0-60*s);c.scale(s*.6*k,s*.3*k);c.fillStyle=c.createPattern(lt,'repeat');c.fillRect(0,0,n/(s*.6*k),(H-base0+60*s)/(s*.3*k)+4);c.restore();}
+    if(LOOK.sand)sandDress(c,n,base0-60*s,s,sn,sn2);
+    {const q=LOOK.sand?LOOK.sand.haze/.75:1,sg=c.createLinearGradient(0,base0-60*s,0,H);sg.addColorStop(0,`rgba(10,60,90,${.6*q})`);sg.addColorStop(.3,`rgba(10,60,90,${.18*q})`);sg.addColorStop(1,`rgba(10,35,50,${.3*q})`);c.fillStyle=sg;c.fillRect(0,base0-70*s,n,H);}
+    if(LOOK.sandLift){c.globalCompositeOperation='screen';c.fillStyle=`rgba(255,246,228,${LOOK.sandLift*.8})`;c.fillRect(0,base0-70*s,n,H);c.globalCompositeOperation='source-over';}
     // soft contact shadow where the rock meets the sand
     c.strokeStyle='rgba(0,10,18,.35)';c.lineWidth=10*s;c.filter=`blur(${5*s}px)`;c.beginPath();for(let x=0;x<=n;x+=6)c.lineTo(x,Math.max(edge(x),Math.min(b.top(x)+6*s,H))+3*s);c.stroke();c.filter='none';c.restore();}
   // corals
@@ -345,7 +450,9 @@ function genBand(b){
   if(b.name!='far'){const nE=(b.name=='near'?(rng()<.6?1:0):(rng()<.35?1:0))-b.holes.length;for(let i=0;i<nE;i++){const x=rr(300,n-300);b.holes.push([x,b.top(x)+rr(90,170)*s]);}}
   const pendingEels=[];if(b.name!='far'){for(const[x,y,inCave]of b.holes){if(inCave){pendingEels.push(new Eel(b,x,y,rng()<.5?-1:1));continue;}
     const lip=drawBurrow(c,x,y,(EEL_IMG?36:20)*s,s);const e=new Eel(b,x,y,rng()<.5?-1:1);e.lip=lip;pendingEels.push(e);}}
+  if(typeof eggsPre=='function')eggsPre(b,c);
   b.sway=[];const photo=placePhotoCorals(b,c,sandLine);if(photo)items.length=0;
+  if(typeof eggsPost=='function')eggsPost(b,c,sandLine);
   items.sort((a,b)=>a.y-b.y);
   for(const it of items){const{x,y,sc,col}=it;switch(it.k){
     case'stag':staghorn(c,x,y,sc,col);break;case'brain':brain(c,x,y,rr(25,55)*sc,col);break;case'table':table(c,x,y,sc,col);break;
@@ -449,7 +556,7 @@ const THICK={bluetang:.4,yellowtang:.34,idol:.3,queenangel:.34,butterfly:.32,clo
 // (turn angle + swimming yaw wave), is placed along a bent spine in X (screen) / Z (toward camera), projected with
 // perspective and drawn back-to-front. Side-on it reproduces the photo; mid-turn the fish faces the camera and the
 // slices stack into an oval head-on view; while swimming hard the rear segments visibly yaw toward/away from us.
-function drawPhotoFish(c,f,sx,sy){
+function drawPhotoFish(c,f,sx,sy,dsy=sy){
   const a=f.asset,w=a.w,h=a.h,k=f.L/w,m=f.m,prof=a.prof,NB=prof?prof.length:1,thickR=THICK[f.key]??.4;
   const im=IMG[a.key],imM=IMG_M[a.key],dk=IMG_DK[a.key],dkM=IMG_DKM[a.key];
   // heading angles for head and tail (0 = facing right side-on, PI = facing left, PI/2 = facing the camera)
@@ -470,7 +577,7 @@ function drawPhotoFish(c,f,sx,sy){
   const headCos=Math.cos(pH);
   c.save();c.translate(sx,sy);c.rotate(f.pitch*(headCos<0?-1:1)*Math.min(1,Math.abs(headCos)*1.5));
   const sw=w/N;
-  const depthDk=clamp((sy/H-.3)*.32,0,.2);
+  const depthDk=clamp((dsy/H-.3)*.32,0,.2);
   let hx=0,hn=0,hp=1,dep=0;
   for(const q of sl){const Zr=q.cz-az,p=F/(F-Zr),xs=(q.cx-ax)*p,bh=(q.bot-q.top)*h*k;if(q.u<.35){hx+=xs;hn++;hp=Math.max(hp,p);}if(q.u>.15&&q.u<.6)dep=Math.max(dep,bh);}
   const fr=f.turnT>=0&&f.front?clamp((.85-Math.abs(Math.cos(pH)))/.6,0,1):0,frA=fr*fr*(3-2*fr);
@@ -483,7 +590,7 @@ function drawPhotoFish(c,f,sx,sy){
     c.drawImage(src,srcX,0,sw+.6,h,fx,ty,fw,th);
     const dark=clamp((1-Math.abs(q.ca))*.4+Math.max(0,-q.sa)*.12,0,.55)*(.25+.75*bodyK)+depthDk;
     if(dark>.03&&dsrc){c.globalAlpha=dark;c.drawImage(dsrc,srcX,0,sw+.6,h,fx,ty,fw,th);c.globalAlpha=1;}
-    {const gl=.32*Math.max(0,q.sa)*(1-.4*Math.abs(q.sa))*bodyK,ls=useM?IMG_LTM[a.key]:IMG_LT[a.key];if(gl>.02&&ls){c.globalAlpha=gl;c.drawImage(ls,srcX,0,sw+.6,h,fx,ty,fw,th);}
+    {const gl=(.32*Math.max(0,q.sa)*(1-.4*Math.abs(q.sa))+(f.flash||0)*.4)*bodyK,ls=useM?IMG_LTM[a.key]:IMG_LT[a.key];if(gl>.02&&ls){c.globalAlpha=gl;c.drawImage(ls,srcX,0,sw+.6,h,fx,ty,fw,th);}
      const hz=(f.zd||0)*(f.band.name=='near'?.24:.14),fs=useM?IMG_FGM[a.key]:IMG_FG[a.key];if(hz>.02&&fs){c.globalAlpha=hz;c.drawImage(fs,srcX,0,sw+.6,h,fx,ty,fw,th);}c.globalAlpha=1;}
     // body thickness seen as the fish angles: a rounded, darker side band hugging the body outline (fins have no thickness)
     if(twE>3){const bsrc=useM?IMG_BLM[a.key]:IMG_BL[a.key];const bx=side>0?fx+fw-1.2:fx-twE+1.2,by=(q.top-.5)*h*k*p,bhp=(q.bot-q.top)*h*k*p;c.save();c.beginPath();c.ellipse(bx+twE/2,by+bhp/2,twE/2+.5,bhp/2*.95,0,0,TAU);c.clip();
@@ -496,8 +603,14 @@ function drawPhotoFish(c,f,sx,sy){
   if(frA>.01){const fi=FRONT[f.front],fa=FRONT_ASSETS[f.front],fh=h*k*hp*(fa.fscale||1),fw=fh*fa.w/fa.h*(.55+.45*fr),cx=(hn?hx/hn:0)*(1-fr*.6);
     c.globalAlpha=frA;const mir=fa.faces&&fa.faces*(-f.dir)<0;if(mir){c.save();c.scale(-1,1);c.drawImage(fi,-cx-fw/2,-fh*.52,fw,fh);c.restore();}else c.drawImage(fi,cx-fw/2,-fh*.52,fw,fh);c.globalAlpha=1;}
   c.restore();}
+// Photo fish, live. The look can add: a livelier tail beat (swimK), the depth wander (zk: drawn larger & clearer when
+// nearer, smaller & hazier when further) and the fold-free turn (turn:'squash').
 function drawFish(c,f,sx,sy){
-  if(f.asset)return drawPhotoFish(c,f,sx,sy);
+  if(f.asset){const aS=f.ampS,zd=f.zd,z=f.zk||1;f.ampS*=LOOK.swimK||1;
+    if(z!==1){f.zd=clamp((f.zd||0)+(1-z)/f.zA*.5,0,1);c.save();c.translate(sx,sy);c.scale(z,z);}
+    const px=z!==1?0:sx,py=z!==1?0:sy;
+    if(f.turnT>=0&&LOOK.turn=='squash')drawSquashFish(c,f,px,py,sy);else drawPhotoFish(c,f,px,py,sy);
+    if(z!==1)c.restore();f.ampS=aS;f.zd=zd;return;}
   const s=f.spec,L=f.L,Hh=L*s.h;
   c.save();c.translate(sx,sy);
   const fx=Math.abs(f.face)<.1?(f.face<0?-.1:.1):f.face;
@@ -592,9 +705,37 @@ function lionSpines(c,G,s,back){const{L,Hh,P,ph}=G;c.lineCap='round';
   for(const t of tps)striped(o[0],o[1],t[0],t[1],Math.max(1,Hh*.03));}
 
 // ============================================================ FISH BEHAVIOR
+// a solo fish's size: the look's range for its band, or the default (one random draw either way)
+function soloSz(b){const r=LOOK.soloSz&&LOOK.soloSz[b.name];return r?rr(r[0],r[1]):rr(.82,1.15);}
+// Turn without the fold (clear look), as the TV bakes it (poc/bake_roku.js rkSquashTurn): the sliced turn swings the head
+// round ahead of the tail, so mid-turn the body folds at a hinge, which shows as a hard vertical cut. Here the side view
+// is cut into vertical strips, each narrowed by its own heading (|cos|, never under 20%; the head a little ahead of the
+// tail, so the body curves through the turn, and the nearer end slightly taller); the two facings swap with a short
+// cross-fade at the narrowest point, and while narrow the body is shaded as a rounded shape (lit toward the sun, upper
+// left). Unlike the TV's frames it's drawn live from the fish's own swim pose, and a left->right turn is the mirror image
+// (so the head still leads) rather than the right->left turn played backwards.
+function drawSquashFish(c,f,sx,sy,dsy){const sm=x=>x<=0?0:x>=1?1:x*x*(3-2*x);
+  const k=clamp(f.turnT,0,1),L=f.L,a=f.asset,BW=Math.ceil(L*1.5),BH=Math.ceil(L*Math.max(a.h/a.w*2.2,.6)),flip=f.dir<0;
+  // the fish side-on facing right, in its current swim pose
+  const side=scr('sqSide',BW,BH),sv=[f.turnT,f.dir,f.pitch];f.turnT=-1;f.dir=1;f.pitch=0;drawPhotoFish(side.getContext('2d'),f,BW/2,BH/2,dsy);[f.turnT,f.dir,f.pitch]=sv;
+  const NS=40,sw=BW/NS,thm=Math.PI*sm(k),cm=Math.cos(thm),edge=1-Math.abs(cm),st=[];let acc=0;
+  for(let i=0;i<NS;i++){const s0=(i+.5)*sw-BW/2,q=clamp((s0+.55*L)/L,0,1),th=Math.PI*sm(clamp((k-.5)*1.3+.5+(q-.5)*.4,0,1));
+    st.push([i,acc,Math.max(.2,Math.abs(Math.cos(th)))*sw,1+.07*Math.sin(th)*q]);acc+=st[i][2];}
+  const off=BW/2-st[NS>>1][1],R=scr('sqR',BW,BH),rx=R.getContext('2d');
+  for(const[i,x,w,vy]of st){const hh=BH*vy;rx.drawImage(side,i*sw,0,sw,BH,off+x,BH/2-hh/2,w+.7,hh);}
+  // horizontal extent of the body in R (the side view spans about +-0.55 L around the centre)
+  const i0=clamp(Math.floor((BW/2-.55*L)/sw),0,NS-1),i1=clamp(Math.floor((BW/2+.55*L)/sw),0,NS-1),r0=off+st[i0][1],r1=off+st[i1][1]+st[i1][2];
+  const C=scr('sqC',BW,BH),x=C.getContext('2d'),wr=clamp((cm+.05)/.1,0,1);let b0=1e9,b1=-1e9;
+  const put=(mir,al)=>{x.save();x.globalAlpha=al;if(mir!==flip){x.translate(BW,0);x.scale(-1,1);b0=Math.min(b0,BW-r1);b1=Math.max(b1,BW-r0);}else{b0=Math.min(b0,r0);b1=Math.max(b1,r1);}x.drawImage(R,0,0);x.restore();};
+  if(wr>=.5){put(false,1);if(wr<1)put(true,1-wr);}else{put(true,1);if(wr>0)put(false,wr);}
+  if(edge>.05&&b1>b0){const g=x.createLinearGradient(b0,0,b1,0);g.addColorStop(0,`rgba(255,248,232,${.3*edge})`);g.addColorStop(.45,'rgba(255,248,232,0)');
+    g.addColorStop(.55,'rgba(0,12,20,0)');g.addColorStop(1,`rgba(0,12,20,${.42*edge})`);x.globalCompositeOperation='source-atop';x.fillStyle=g;x.fillRect(0,0,BW,BH);
+    x.fillStyle=`rgba(0,12,20,${.14*edge*edge})`;x.fillRect(0,0,BW,BH);x.globalCompositeOperation='source-over';}
+  const hc=(flip?-1:1)*cm;c.save();c.translate(sx,sy);c.rotate(f.pitch*(hc<0?-1:1)*Math.min(1,Math.abs(hc)*1.5));c.drawImage(C,-BW/2,-BH/2);c.restore();}
 class Fish{
   constructor(b,key,o={}){this.band=b;this.key=key;const s=this.spec=SPECS[key];this.m=Object.assign({},MOTION.default,MOTION[key]||{});
-    const ph=(PHOTO[key]||[]).filter(k=>IMG[k]);this.asset=ph.length?Object.assign({key:ph[Math.floor(rng()*ph.length)]},FISH_ASSETS[ph[0]]):null;
+    const ph=(PHOTO[key]||[]).filter(k=>IMG[k]),pref=LOOK.photo&&LOOK.photo[key];let pk=ph.length?ph[Math.floor(rng()*ph.length)]:null;if(pref&&ph.includes(pref))pk=pref;
+    this.asset=ph.length?Object.assign({key:pk},FISH_ASSETS[ph[0]]):null;
     if(this.asset)Object.assign(this.asset,FISH_ASSETS[this.asset.key]);
     {const fk=Object.keys(window.FRONT_ASSETS||{}).filter(k=>FRONT_ASSETS[k].side==(this.asset&&this.asset.key)&&FRONT[k]);this.front=fk.length?fk[0]:null;}
     this.sz=o.sz||rr(.82,1.15);this.zd=o.school?rr(0,.5):Math.pow(rng(),1.4);this.sz*=1-.24*this.zd;this.L=(this.asset?PHOTO_LEN[key]||s.len:s.len)*this.sz*b.scale;
@@ -604,6 +745,8 @@ class Fish{
     this.kickT=rr(0,2);this.kickP=rr(1.3,2.4);this.seed=rr(0,100);
     this.state='swim';this.timer=rr(1,5);this.life=o.life||rr(70,260);this.school=o.school||null;this.home=o.home||null;this.exiting=false;this.dead=false;
     this.tx=this.x;this.ty=this.y;if(o.tx!=null){this.tx=o.tx;this.ty=o.ty;}else this.pick();
+    // clear look: solo fish in the near reef drift slowly nearer & further (zk = size factor, see drawFish)
+    if(LOOK.depth&&!BAKE&&b.name=='near'&&!o.school&&!o.home&&s.beh!='cruise'){this.zA=LOOK.depth*rr(.7,1);this.zF=TAU/rr(25,45);this.zP=rr(0,TAU);this.zk=1;}
     if(s.randSpots){const r=s.randSpots;this.spots=[...Array(r.n)].map(()=>({u:rr(.05,.98),v:rr(-r.vmax,r.vmax),r:rr(r.r[0],r.r[1])*.4,col:pick(r.cols)}));}}
   pick(){const b=this.band,s=this.spec;if(this.exiting)return;
     if(this.home){const h=this.home,hh=h.hgt||60*b.scale,hw=h.wid||80*b.scale;this.tx=h.x+rr(-.45,.45)*hw;this.ty=h.y-hh*rr(.35,1.05);this.timer=rr(1,3);return;}
@@ -611,7 +754,7 @@ class Fish{
     if(rng()<.6)tx=this.x+this.dir*rr(150,range)*b.scale; // prefer continuing forward: fewer pointless U-turns
     this.tx=clamp(tx,60,b.width-60);const top=b.top(this.tx);
     if(s.beh=='reef'||(s.beh=='hover'&&rng()<.6))this.ty=top-rr(15,90)*b.scale;else this.ty=rr(H*.12,top-60*b.scale);this.timer=rr(5,12);}
-  update(dt){const b=this.band,s=this.spec,m=this.m;
+  update(dt){const b=this.band,s=this.spec,m=this.m;if(this.zA)this.zk=1+this.zA*Math.sin(T*this.zF+this.zP);
     if(s.beh=='cruise'){// sharks: steady purposeful glide, slow depth changes, no wandering or turning
       if(this.baseY==null){this.baseY=this.y;this.cruise*=rr(.9,1.1);}
       this.speed+=(this.cruise-this.speed)*Math.min(1,dt*.4);
@@ -637,7 +780,7 @@ class Fish{
       if(this.state!='swim'){if(this.timer<0){this.state='swim';this.pick();}}
       else if(!this.exiting){const d=Math.hypot(this.tx-this.x,this.ty-this.y);
         if(d<30*b.scale||this.timer<0){
-          if(s.beh=='reef'&&d<60*b.scale&&rng()<.7){this.state='peck';this.timer=rr(2.5,6);this.biteT=rr(.3,.9);}
+          if(s.beh=='reef'&&!this.home&&d<60*b.scale&&rng()<.7){this.state='peck';this.timer=rr(2.5,6);this.biteT=rr(.3,.9);}
           else if((s.beh=='hover'&&rng()<.7)||(this.home&&rng()<.4)||rng()<.12){this.state='hover';this.timer=rr(1.5,5);}
           else this.pick();}}
       if(this.state=='peck'){this.tx=this.x;this.ty=b.top(this.x+this.face*this.L*.42)-this.L*.08;}
@@ -657,7 +800,8 @@ class Fish{
     for(const m of b.mantas){if(!m.L)continue;const ex=this.x-m.x,ey=this.y-m.y,d=Math.hypot(ex,ey)+1e-3,R=m.L*.7+40*b.scale;if(d<R){const k=1-d/R;dx+=ex/d*k*this.cruise*4;dy+=ey/d*k*this.cruise*4;}}
     if(this.fleeFrom){if(this.fleeFrom.chase===this)flee(this.fleeFrom.x,this.fleeFrom.y,280*b.scale);else this.fleeFrom=null;}
     const ahead=Math.min(b.top(this.x+this.face*(this.L+70*b.scale)),b.top(this.x+this.face*(this.L*2.5+140*b.scale)));
-    const floor=Math.min(b.top(this.x),ahead)-this.L*.4;if(this.y>floor&&this.state!='peck'){dy-=(this.y-floor)*7;if(ahead<this.y)want*=.7;}if(this.y<H*.08)dy+=(H*.08-this.y)*3;
+    const floor=Math.min(b.top(this.x),ahead)-this.L*.4;const free=this.home&&this.home.free; // lives in a prop on the sand in front of the reef: not held above the reef line
+    if(this.y>floor&&this.state!='peck'&&!free){dy-=(this.y-floor)*7;if(ahead<this.y)want*=.7;}if(this.y<H*.08)dy+=(H*.08-this.y)*3;
     // gait
     if(m.gait=='kick'&&!urgent&&this.state=='swim'){this.kickT+=dt;const ph=(this.kickT%this.kickP)/this.kickP;want*=ph<.38?1.45:.5;}
     // turning
@@ -687,10 +831,11 @@ class Fish{
         if(this.lungeT<=0){const nx=this.x+this.face*Math.cos(this.pitch)*this.L*.46,ny=this.y+Math.sin(this.pitch)*this.L*.46,big=this.key=='parrot',n=big?ri(8,14):(rng()<.35?ri(2,5):0);
           for(let i=0;i<n;i++)b.debris.push({x:nx+rr(-4,4)*b.scale,y:ny+rr(-3,3)*b.scale,vx:rr(-14,14)*b.scale,vy:rr(-22,-4)*b.scale,r:rr(.8,big?2.6:1.6)*b.scale,life:1,dec:rr(.35,.7)});}}
       else this.x-=this.face*this.L*.1*dt;}
-    const hardFloor=b.top(this.x)-this.L*.15;if(this.y>hardFloor)this.y+=(hardFloor-this.y)*Math.min(1,dt*6);
+    const hardFloor=free?H-this.L*.3:b.top(this.x)-this.L*.15;if(this.y>hardFloor)this.y+=(hardFloor-this.y)*Math.min(1,dt*6);
     this.phase+=TAU*m.beat*(.3+.9*this.thrust)*(urgent?1.4:1)*dt;
     this.ampS+=((.2+.8*this.thrust)-this.ampS)*Math.min(1,dt*4);
     this.effort=.25+this.thrust*1.2;
+    if(this.school){const tr=Math.abs(this.prS||0);this.flash=Math.max(0,(this.flash||0)-dt*2.6);if(tr>.22)this.flash=Math.max(this.flash,Math.min(1,tr*1.6));else if(rng()<dt*.07)this.flash=1;}
     const mg=this.L+300;if(this.exiting&&(this.x<-mg||this.x>b.width+mg))this.dead=true;
   }
 }
@@ -755,10 +900,12 @@ class Eel{
     c.fillStyle='#f0e060';c.beginPath();c.arc(t*.95,-t*.3,t*.11,0,TAU);c.fill();c.fillStyle='#000';c.beginPath();c.arc(t*.97,-t*.3,t*.065,0,TAU);c.fill();
     c.restore();}
 }
+// jellyfish swim stroke: a quick contraction (~30% of the cycle, bell narrows & lengthens, thrust) then a slow relaxation
+function jellyPulse(ph){const k=(((ph%TAU)+TAU)%TAU)/TAU;return k<.3?-Math.sin(k/.3*Math.PI):.55*Math.sin((k-.3)/.7*Math.PI);}
 class Jelly{
   constructor(b,x,y){this.b=b;this.x=x;this.y=y;this.r=rr(18,38)*b.scale;this.ph=rr(0,TAU);this.col=pick(['#ffb0e0','#b8d8ff','#e0c0ff','#ffd8a8','#c0fff0']);this.vx=rr(-8,8)*b.scale;
-    this.tent=[...Array(10)].map(()=>({o:rr(-.85,.85),l:rr(2.5,4.8),p:rr(0,TAU)}));this.dead=false;const jk=['jelly_moon','jelly_moon','jelly_gold'].filter(k=>FXI[k]);this.key=jk.length?pick(jk):null;}
-  update(dt){this.ph+=dt*1.7;this.x+=SURGE*7*this.b.scale*dt;const pulse=Math.max(0,Math.sin(this.ph));this.y-=(pulse*30-7)*this.b.scale*dt;this.x+=this.vx*dt;if(this.y<-this.r*8||this.y>H+200)this.dead=true;}
+    this.tent=[...Array(10)].map(()=>({o:rr(-.85,.85),l:rr(2.5,4.8),p:rr(0,TAU)}));this.dead=false;const jk=['jelly_moon','jelly_moon','jelly_gold'].filter(k=>FXI[k]);this.key=jk.length?pick(jk):null;if(this.key=='jelly_gold')this.r*=.8;this.ph+=rr(0,TAU);}
+  update(dt){this.ph+=dt*1.7;this.x+=SURGE*7*this.b.scale*dt;const pulse=Math.max(0,-jellyPulse(this.ph));this.y-=(pulse*50-7)*this.b.scale*dt;this.x+=this.vx*dt;if(this.y<-this.r*8||this.y>H+200)this.dead=true;}
   draw(c,sx,sy){if(this.key)return drawJellyPhoto(c,this,sx,sy);const r=this.r,s=Math.sin(this.ph),bw=r*(1+.13*s),bh=r*(.85-.2*s);c.save();c.translate(sx,sy);
     c.lineCap='round';c.strokeStyle=rgba(this.col,.32);c.lineWidth=Math.max(.6,r*.04);
     for(const t of this.tent){c.beginPath();const x0=t.o*bw*.9;c.moveTo(x0,0);for(let k=1;k<=10;k++){const y=k/10*r*t.l;c.lineTo(x0*(1-k*.04)+Math.sin(this.ph*1.1-k*.55+t.p)*r*.28*k/10,y);}c.stroke();}
@@ -877,8 +1024,8 @@ class Crawler{
         if(this.kind=='lobster'||this.kind=='shrimp'){if(v<.55)dx=Math.sin(T*1.4+this.x*.01+v*4)*w*.05*Math.pow(1-v/.55,1.5);} // antennae sway
         c.drawImage(im,0,j*sh,im.width,Math.min(sh+1,im.height-j*sh),-w/2+dx,-h+j*sh*k-bob*(v<.55?1:.4+.6*(1-v)),w,sh*k+1.2);}
       c.restore();};
-    // contact shadow: the animal sits on the rock
-    {const cy=sy-h*.12,g=c.createRadialGradient(sx,cy,0,sx,cy,w*.4);g.addColorStop(0,'rgba(0,8,14,.5)');g.addColorStop(.55,'rgba(0,8,14,.22)');g.addColorStop(1,'rgba(0,8,14,0)');
+    // contact shadow: the animal sits on the rock (the Roku bake draws it as its own sprite: noShadow)
+    if(!this.noShadow){const cy=sy-h*.12,g=c.createRadialGradient(sx,cy,0,sx,cy,w*.4);g.addColorStop(0,'rgba(0,8,14,.5)');g.addColorStop(.55,'rgba(0,8,14,.22)');g.addColorStop(1,'rgba(0,8,14,0)');
      c.save();c.fillStyle=g;c.translate(sx,cy);c.scale(1,.3);c.translate(-sx,-cy);c.fillRect(sx-w*.4,cy-w*.4,w*.8,w*.8);c.restore();}
     if(this.kind!='hermit'){body(1,1,1);return;}
     // hermit turning: bulky shell never goes paper-thin; narrow to ~60%, blend the two facings around the midpoint, small dip
@@ -974,10 +1121,25 @@ class Octopus{
       c.globalAlpha=vis*a;c.drawImage(this.o1,-pad,-pad);if(cm>.02){c.globalAlpha=cm*vis*a;c.drawImage(this.o2,-pad,-pad);}c.restore();}
     c.globalAlpha=1;}
 }
-function drawJellyPhoto(c,j,sx,sy){const im=FXI[j.key],w=j.r*3.4,h=im.height*w/im.width,s=Math.sin(j.ph),N=26,sh=im.height/N;
-  c.save();c.translate(sx,sy);c.rotate(Math.sin(j.ph*.3)*.08);if(j.key=='jelly_moon'){c.globalCompositeOperation='screen';c.globalAlpha=.9;}
+function drawJellyPhoto(c,j,sx,sy){const im=FXI[j.key],w=j.r*3.4,h=im.height*w/im.width,s=jellyPulse(j.ph),N=26,sh=im.height/N;
+  // slices are assembled offscreen at full opacity, then the whole animal is faded (overlapping translucent slices would show seams)
+  const pw=Math.ceil(w*1.35),ph=Math.ceil(h*1.2),S=scr('jellyS',pw,ph),x=S.getContext('2d');x.translate(pw/2,h*.4);
   for(let k=0;k<N;k++){const v=(k+.5)/N,bell=v<.45?1-v/.45*.4:0,ww=w*(1+.1*s*bell),hh=h*(1-.06*s*bell),dx=v>.4?Math.sin(j.ph*1.1-v*4.5)*w*.05*((v-.4)/.6):0;
-    c.drawImage(im,0,k*sh,im.width,sh+.8,-ww/2+dx,-h*.35+v*hh,ww,sh*hh/im.height+.8);}
+    x.drawImage(im,0,k*sh,im.width,sh+.8,-ww/2+dx,-h*.35+v*hh,ww,sh*hh/im.height+.8);}
+  c.save();c.translate(sx,sy);c.rotate(Math.sin(j.ph*.3)*.08+j.vx*.004);
+  // clear look: jellies with body (as on the TV, poc/bake_roku.js rkJellySolid): the thin gaps between slices filled from
+  // the rows above & below, the alpha raised (drawn twice: a+a(1-a), about x1.4), the moon jelly a milky white (a
+  // desaturated copy cut back to its shape, lifted with a cool white), the golden jelly a little warmer
+  if(LOOK.jellySolid&&!BAKE){const T2=scr('jellyT',pw,ph),t=T2.getContext('2d');t.globalAlpha=.9;t.drawImage(S,0,1);t.drawImage(S,0,-1);t.globalAlpha=1;t.drawImage(S,0,0);t.drawImage(S,0,0);
+    t.globalCompositeOperation='source-atop';
+    if(j.key=='jelly_gold'){t.fillStyle='rgba(255,236,190,.12)';t.fillRect(0,0,pw,ph);}
+    else{const U=scr('jellyU',pw,ph),u=U.getContext('2d');u.drawImage(T2,0,0);u.globalCompositeOperation='saturation';u.fillStyle='rgba(128,128,128,.7)';u.fillRect(0,0,pw,ph);
+      u.globalCompositeOperation='destination-in';u.drawImage(T2,0,0);t.globalCompositeOperation='copy';t.drawImage(U,0,0);
+      t.globalCompositeOperation='source-atop';t.fillStyle='rgba(215,235,255,.45)';t.fillRect(0,0,pw,ph);}
+    c.drawImage(T2,-pw/2,-h*.4);}
+  // jellies are mostly water: the moon jelly is glassy (screen), the golden jelly keeps some body but lets the reef show through
+  else if(j.key=='jelly_moon'){c.globalCompositeOperation='screen';c.globalAlpha=.9;c.drawImage(S,-pw/2,-h*.4);}
+  else{c.globalAlpha=.55;c.drawImage(S,-pw/2,-h*.4);c.globalCompositeOperation='screen';c.globalAlpha=.3;c.drawImage(S,-pw/2,-h*.4);}
   c.restore();}
 function drawAnemone(c,a,sx,sy){if(a.cv)return drawSway(c,a.cv,sx,sy,a.wid,a.hgt,a.ph+T*.4,.035);const s=a.s,n=34;
   c.fillStyle=shade(a.col,-.35);c.beginPath();c.ellipse(sx,sy,18*s,8*s,0,0,TAU);c.fill();
@@ -991,22 +1153,29 @@ function drawGrass(c,g,sx,sy){for(const bl of g.blades){c.strokeStyle=bl.col;c.l
 
 // ============================================================ WORLD
 let T=0,camx=0,camy=0,paused=false,showHud=false,frames=0,fps=0,fpsT=0;
+let BUB=null,silt=[];
+function bubbleSprite(){const S=64,c=mk(S,S),x=c.getContext('2d'),r=S/2-1;let g=x.createRadialGradient(S/2,S/2,0,S/2,S/2,r);
+  g.addColorStop(0,'rgba(190,230,245,.04)');g.addColorStop(.7,'rgba(190,230,245,.08)');g.addColorStop(.9,'rgba(225,248,255,.6)');g.addColorStop(1,'rgba(225,248,255,0)');x.fillStyle=g;x.beginPath();x.arc(S/2,S/2,r,0,TAU);x.fill();
+  x.fillStyle='rgba(255,255,255,.95)';x.beginPath();x.ellipse(S*.36,S*.31,S*.11,S*.065,-.6,0,TAU);x.fill();
+  g=x.createRadialGradient(S*.63,S*.7,0,S*.63,S*.7,S*.2);g.addColorStop(0,'rgba(235,252,255,.5)');g.addColorStop(1,'rgba(235,252,255,0)');x.fillStyle=g;x.fillRect(0,0,S,S);return c;}
 let GRAIN=null,FG2=null,causticSoft,caustic,fg,tmp,tctx,vignette,rays,particles,events,RAY;
-function freeWorld(){for(const b of BANDS){for(const k of['reef','cmask','cv'])if(b[k]&&b[k].width){b[k].width=b[k].height=0;}b.reef=b.cmask=null;}
+function freeWorld(){for(const b of BANDS){for(const e of b.eggsLive||[]){if(e.cv)e.cv.width=e.cv.height=0;if(e.lip)e.lip.cv.width=e.lip.cv.height=0;}for(const k of['reef','cmask','cv'])if(b[k]&&b[k].width){b[k].width=b[k].height=0;}b.reef=b.cmask=null;}
   for(const v of[FG2,fg,tmp])if(v&&v.width){v.width=v.height=0;}}
 function build(){if(BANDS[0].reef)freeWorld();
   rng=mulberry32(SEED);
-  caustic=makeCaustic(512,26);causticSoft=mk(512,512);{const x=causticSoft.getContext('2d');x.filter='blur(2.5px)';x.drawImage(caustic,0,0);}ROCK_TEX=photoTex(rng()<.5?'rock_a':'rock_b',768,[['multiply','#ecd0c0',.35],['screen','#5a4650',.4]],1)||makeRockTex(256,'#857565','#a87888');SAND_TEX=photoTex(rng()<.5?'sand_a':'sand_b',512,[['multiply','#e8dcc4',.25]])||makeSandTex(256);
+  caustic=makeCaustic(512,26);causticSoft=mk(512,512);{const x=causticSoft.getContext('2d');x.filter='blur(2.5px)';x.drawImage(caustic,0,0);}ROCK_TEX=photoTex(rng()<.5?'rock_a':'rock_b',768,[['multiply','#ecd0c0',.35],['screen','#5a4650',.4]],1)||makeRockTex(256,'#857565','#a87888');SAND_TEX=photoTex(rng()<.5?'sand_a':'sand_b',LOOK.sand?LOOK.sand.res:512,[['multiply','#e8dcc4',.25]])||makeSandTex(256);
   for(const b of BANDS)genBand(b);
   // populations
-  const pop={far:{schools:[['sardine',[35,50]],['sardine',[25,40]],['chromis',[20,30]]],solo:8},mid:{schools:[['anthias',[18,26]],['chromis',[16,24]]],solo:13},near:{schools:[[pick(['anthias','chromis']),[12,18]]],solo:10}};
-  for(const b of BANDS){if(b.name=='far')continue;const nC=b.name=='near'?2:1;for(let i=0;i<nC;i++){let x=rr(300,b.width-300);const y=b.top(x);
-    const sc=new School(b,'chromis',ri(7,12),x,y-50*b.scale,1);sc.home=[x,y];sc.tx=x;sc.ty=y-50*b.scale;for(const f of sc.members){f.sz*=.8;f.L*=.8;f.cruise*=.6;f.ox=rr(-1,1)*f.L*2;f.oy=rr(-1,1)*f.L*1.2;}b.cloud=(b.cloud||[]).concat(sc);}}
+  const pop={far:LOOK.bands&&LOOK.bands.far&&LOOK.bands.far.noReef?{schools:[['sardine',[20,28]]],solo:0}:{schools:[['sardine',[35,50]],['sardine',[25,40]],['chromis',[20,30]]],solo:8},mid:{schools:[['anthias',[18,26]],['chromis',[16,24]]],solo:13},near:{schools:[[pick(['anthias','chromis']),[12,18]]],solo:10}};
+  for(const b of BANDS){if(b.name=='far')continue;const nC=LOOK.pop?LOOK.pop.cloud[b.name]:b.name=='near'?2:1;for(let i=0;i<nC;i++){let x=rr(300,b.width-300);const y=b.top(x);
+    const sc=new School(b,'chromis',LOOK.pop?ri(LOOK.pop.cloud.n[0],LOOK.pop.cloud.n[1]):ri(7,12),x,y-50*b.scale,1);sc.home=[x,y];sc.tx=x;sc.ty=y-50*b.scale;for(const f of sc.members){f.sz*=.8;f.L*=.8;f.cruise*=.6;f.ox=rr(-1,1)*f.L*2;f.oy=rr(-1,1)*f.L*1.2;}b.cloud=(b.cloud||[]).concat(sc);}}
+  if(LOOK.pop)for(const k of['mid','near'])pop[k]={schools:LOOK.pop[k].schools.map(([sp,r])=>[sp||pick(['anthias','chromis']),r]),solo:LOOK.pop[k].solo};
   for(const b of BANDS){const P=pop[b.name];b.popSolo=P.solo;b.popSchools=P.schools;
     for(const[k,r]of P.schools)b.schools.push(new School(b,k,ri(r[0],r[1]),rr(200,b.width-200),rr(H*.18,H*.5),rng()<.5?-1:1));
     if(b.cloud)b.schools.push(...b.cloud);
-    for(let i=0;i<P.solo;i++){const x=rr(100,b.width-100);b.fish.push(new Fish(b,wpick(SOLO_W),{x,y:rr(H*.15,b.top(x)-60*b.scale)}));}
-    for(const a of b.anemones){if(b.name=='far')continue;for(let i=0;i<2;i++)b.fish.push(new Fish(b,'clown',{x:a.x+rr(-30,30)*b.scale,y:a.y-40*b.scale,home:a,sz:i?.8:1.05,life:1e9}));}}
+    for(let i=0;i<P.solo;i++){const x=rr(100,b.width-100);b.fish.push(new Fish(b,wpick(SOLO_W),{x,y:rr(H*.15,b.top(x)-60*b.scale),sz:soloSz(b)}));}
+    for(const a of b.anemones){if(b.name=='far')continue;for(let i=0;i<2;i++)b.fish.push(new Fish(b,'clown',{x:a.x+rr(-30,30)*b.scale,y:a.y-40*b.scale,home:a,sz:i?.8:1.05,life:1e9}));}
+    if(typeof eggResidents=='function')eggResidents(b);}
   // foreground silhouettes
   const fw=Math.ceil(W+PAN*1.35+200),A=mk(fw,H),ac=A.getContext('2d');
   for(let x=rr(200,700);x<fw;x+=rr(1100,1900)){const s=rr(2,3.2);const col='#03202e';
@@ -1025,25 +1194,30 @@ function build(){if(BANDS[0].reef)freeWorld();
    g2.beginPath();g2.moveTo(0,fh);for(let X=0;X<=fw;X+=4)g2.lineTo(X,top(X));g2.lineTo(fw,fh);g2.closePath();g2.save();g2.clip();
    const sd=SAND_TEX,pt=photoTex('pebbles_b',900,[['multiply','#d8ccb8',.35]]);
    if(sd){g2.save();g2.scale(1.6,.7);g2.fillStyle=g2.createPattern(sd,'repeat');g2.fillRect(0,0,fw/1.6,fh/.7);g2.restore();}
-   if(pt){const pc=mk(fw,fh),px=pc.getContext('2d');px.save();px.scale(.5,.32);px.fillStyle=px.createPattern(pt,'repeat');px.fillRect(0,0,fw/.5,fh/.32);px.restore();
+   if(pt){const pc=mk(fw,fh),px=pc.getContext('2d'),pk=LOOK.sand?LOOK.sand.fgPebble:[.5,.32];px.save();px.scale(pk[0],pk[1]);px.fillStyle=px.createPattern(pt,'repeat');px.fillRect(0,0,fw/pk[0],fh/pk[1]);px.restore();
      const mask=mk(Math.ceil(fw/4),Math.ceil(fh/4)),mx=mask.getContext('2d'),id=mx.createImageData(mask.width,mask.height);
      for(let y=0;y<mask.height;y++)for(let X=0;X<mask.width;X++){const v=n1(X*4*1.7,y*12)*.6+n2(X*4,y*8)*.4,i=(y*mask.width+X)*4;id.data[i+3]=clamp((v-.42)*5,0,1)*255;}
      mx.putImageData(id,0,0);px.globalCompositeOperation='destination-in';px.drawImage(mask,0,0,fw,fh);g2.drawImage(pc,0,0);}
    const G=coralGroups(),pool=[...(G.hard||[])];
    for(let i=0;i<fw/300;i++){const X=rr(0,fw),t=top(X);if(t>fh-20||!pool.length)continue;const key=pick(pool),A=CORAL_ASSETS[key],hh=A.h*rr(.25,.45),ww=hh*A.w/A.hp,y=rr(t+14,fh+10);
      const bk=bakeCoral(key,ww,hh,rng()<.5,rr(-20,20)),bx=bk.getContext('2d');bx.globalCompositeOperation='source-atop';bx.fillStyle='rgba(225,210,185,.5)';bx.fillRect(0,0,ww,hh);g2.drawImage(bk,X-ww/2,y-hh);}
-   g2.fillStyle='rgba(20,95,135,.25)';g2.fillRect(0,0,fw,fh);g2.globalCompositeOperation='multiply';g2.fillStyle='#9fb8c4';g2.fillRect(0,0,fw,fh);g2.globalCompositeOperation='source-over';
-   const sh=g2.createLinearGradient(0,0,0,fh);sh.addColorStop(0,'rgba(170,215,230,.12)');sh.addColorStop(.3,'rgba(0,0,0,0)');sh.addColorStop(1,'rgba(0,18,30,.5)');g2.fillStyle=sh;g2.fillRect(0,0,fw,fh);g2.restore();
+   const FS=LOOK.fgSharp;g2.fillStyle=`rgba(20,95,135,${FS?.25*FS.tint:.25})`;g2.fillRect(0,0,fw,fh);g2.globalCompositeOperation='multiply';g2.fillStyle=FS?FS.mult:'#9fb8c4';g2.fillRect(0,0,fw,fh);
+   if(FS){g2.globalCompositeOperation='saturation';g2.fillStyle=`rgba(128,128,128,${FS.desat})`;g2.fillRect(0,0,fw,fh);g2.globalCompositeOperation='screen';g2.fillStyle=`rgba(255,246,228,${FS.lift})`;g2.fillRect(0,0,fw,fh);}
+   g2.globalCompositeOperation='source-over';
+   const sh=g2.createLinearGradient(0,0,0,fh);sh.addColorStop(0,'rgba(170,215,230,.12)');sh.addColorStop(.3,'rgba(0,0,0,0)');sh.addColorStop(1,`rgba(0,18,30,${FS?FS.dark:.5})`);g2.fillStyle=sh;g2.fillRect(0,0,fw,fh);g2.restore();
    FG2=mk(fw,fh+30);const fx=FG2.getContext('2d');fx.filter='blur(10px)';fx.globalAlpha=.55;fx.drawImage(cv2,0,30-14);fx.globalCompositeOperation='source-in';fx.fillStyle='#021018';fx.fillRect(0,0,fw,fh+30);
-   fx.globalCompositeOperation='source-over';fx.filter='blur(2.2px)';fx.globalAlpha=1;fx.drawImage(cv2,0,30);fx.filter='none';FG2.par=PF;}
+   fx.globalCompositeOperation='source-over';fx.filter=`blur(${LOOK.fgSharp?LOOK.fgSharp.blur:2.2}px)`;fx.globalAlpha=1;fx.drawImage(cv2,0,30);fx.filter='none';FG2.par=PF;}
   vignette=ctx.createRadialGradient(W/2,H*.45,H*.35,W/2,H/2,H*1.05);vignette.addColorStop(0,'rgba(0,10,25,0)');vignette.addColorStop(1,'rgba(0,10,25,.55)');
   {const RS=mk(256,1024),rc=RS.getContext('2d');for(let y=0;y<1024;y+=4){const v=y/1024,hw=128*(.35+.65*v),a=Math.pow(1-v,1.3)*(.85+.15*Math.sin(v*40));
      const g=rc.createLinearGradient(128-hw,0,128+hw,0);g.addColorStop(0,'rgba(220,248,255,0)');g.addColorStop(.5,`rgba(220,248,255,${a})`);g.addColorStop(1,'rgba(220,248,255,0)');rc.fillStyle=g;rc.fillRect(0,y,256,4);}
    RAY=mk(256,1024);const r2=RAY.getContext('2d');r2.filter='blur(14px)';r2.drawImage(RS,0,0);}
   const sunSk=rr(.12,.28);
   rays=[...Array(16)].map(()=>({x:rr(-300,W+PAN*.2+300),w:rr(70,260),ph:rr(0,TAU),sp:rr(.03,.1),a:rr(.035,.09),sk:sunSk+rr(-.04,.04),dr:rr(-6,6)}));
+  silt=[...Array(120)].map(()=>({x:rr(0,W),y:rr(H*.8,H),r:rr(.7,2.2),a:rr(.12,.34),ph:rr(0,TAU),z:rr(.85,1.25)}));
   particles=[...Array(340)].map(()=>({x:rr(0,W),y:rr(0,H),z:rr(.2,1.6),r:rr(.6,2),vx:rr(-3,3),vy:rr(-2,4),a:rr(.15,.5)}));
   events={shark:rr(18,30),manta:rr(35,60),jelly:rr(6,15),chase:rr(8,18),turtle:rr(12,25)};
+  // clear look: a steady stream of bubbles from a vent in the near reef (bursts of 10-15 min with sub-second gaps)
+  if(LOOK.column&&!BAKE){const b=BANDS[2],x=rr(W*.3,b.width-W*.3);b.emitters.push({x,y:b.top(x)+10*b.scale,t:0,on:0,acc:0,burst:[600,900],gap:[.5,1],rate:[.12,.3]});}
 }
 function camLeft(b){return 100+camx*b.par;}
 function spawnShark(){const b=rng()<.6?BANDS[2]:BANDS[1];const dir=rng()<.5?1:-1;const tmpL=SPECS.shark.len*b.scale;
@@ -1066,22 +1240,22 @@ function update(dt){
   T+=dt;regenTick(dt);SURGE=Math.sin(T*TAU/7.5)*.7+Math.sin(T*TAU/3.1+1)*.3;
   {const c=Math.sin(T*TAU/95+.7)*.55+Math.sin(T*TAU/37+2.1)*.3+Math.sin(T*TAU/211)*.15;SUN=clamp(.78+.22*Math.sign(c)*Math.pow(Math.abs(c),.6)*1.3,.4,1);
    DAY=.5+.5*Math.cos(T*TAU/(+(qs.get('day')||2400)));}
-  const u=.7*Math.sin(T*TAU/160+1.3)+.3*Math.sin(T*TAU/71+.4);if(!qs.has('eeltest')&&!qs.has('crawlzoom')&&!qs.has('emergetest'))camx=PAN/2+PAN/2*u;camy=12+12*Math.sin(T/23);
+  const Tp=T*(LOOK.panSpeed||1),u=.7*Math.sin(Tp*TAU/160+1.3)+.3*Math.sin(Tp*TAU/71+.4);if(qs.has('cam'))camx=+qs.get('cam');else if(!qs.has('eeltest')&&!qs.has('crawlzoom')&&!qs.has('emergetest'))camx=PAN/2+PAN/2*u;camy=12+12*Math.sin(T/23);
   for(const b of BANDS){
     for(const s of b.schools)s.update(dt);b.schools=b.schools.filter(s=>!s.dead);
     for(const f of b.fish)f.update(dt);b.fish=b.fish.filter(f=>!f.dead);b.predators=b.predators.filter(f=>!f.dead);
     for(const e of b.eels)e.update(dt);
     for(const d of b.debris){d.vx*=1-dt*1.5;d.vy=d.vy*(1-dt*1.2)-4*b.scale*dt;d.x+=(d.vx+SURGE*10*b.scale)*dt;d.y+=d.vy*dt;d.life-=dt*d.dec;}b.debris=b.debris.filter(d=>d.life>0);
-    if(b.crawlers.length<b.crawlKinds){const ks=Object.keys(CRAWL).filter(k=>FXI[k]),w8={crab_a:3,crab_b:3,crab_c:0,hermit_a:2,lobster_a:1,shrimp_a:1};if(ks.length){const o={};for(const k of ks)o[k]=w8[k];b.crawlers.push(new Crawler(b,wpick(o)));}}
-    for(const cr of b.crawlers)cr.update(dt);
+    if(b.crawlers.length<b.crawlKinds){const ks=Object.keys(CRAWL).filter(k=>FXI[k]),w8=(!BAKE&&LOOK.crawlW)||{crab_a:3,crab_b:3,crab_c:0,hermit_a:2,lobster_a:1,shrimp_a:1};if(ks.length){const o={};for(const k of ks)o[k]=w8[k];b.crawlers.push(new Crawler(b,wpick(o)));}}
+    for(const cr of b.crawlers)cr.update(dt);if(typeof updateEggs=='function')updateEggs(b,dt);
     if(b.octos.length<(b.wantOcto||0)&&OCTO.some(k=>FXI[k]))b.octos.push(new Octopus(b));for(const o of b.octos)o.update(dt);
     for(const j of b.jellies)j.update(dt);b.jellies=b.jellies.filter(j=>!j.dead);
     for(const m of b.mantas)m.update(dt);b.mantas=b.mantas.filter(m=>!m.dead);
-    for(const em of b.emitters){em.t-=dt;if(em.t<0&&em.on<=0){em.on=rr(.8,2.5);em.t=rr(4,14);}if(em.on>0){em.on-=dt;em.acc-=dt;if(em.acc<0){em.acc=rr(.04,.18);b.bubbles.push({x:em.x+rr(-4,4),y:em.y,r:rr(1.5,6)*b.scale,ph:rr(0,TAU)});}}}
+    for(const em of b.emitters){em.t-=dt;if(em.t<0&&em.on<=0){em.on=rr(...(em.burst||[.8,2.5]));em.t=rr(...(em.gap||[4,14]));}if(em.on>0){em.on-=dt;em.acc-=dt;if(em.acc<0){em.acc=rr(...(em.rate||[.04,.18]));b.bubbles.push({x:em.x+rr(-4,4),y:em.y,r:rr(1.5,6)*b.scale,ph:rr(0,TAU)});}}}
     for(const bb of b.bubbles){bb.x+=SURGE*10*b.scale*dt;bb.y-=(45+bb.r*9)*b.scale*dt;bb.x+=Math.sin(T*3+bb.ph)*14*b.scale*dt;bb.r*=1+.04*dt;}b.bubbles=b.bubbles.filter(bb=>bb.y>-20);
     // replenish (enter from world edges, which are offscreen)
     const solo=b.fish.filter(f=>!f.school&&!f.home&&f.spec.beh!='cruise').length;
-    if(solo<b.popSolo&&rng()<dt*.5){const side=rng()<.5?-1:1,x=side<0?-150:b.width+150;b.fish.push(new Fish(b,wpick(SOLO_W),{x,y:rr(H*.15,H*.55),dir:-side,tx:side<0?rr(200,800):b.width-rr(200,800),ty:rr(H*.2,H*.55)}));}
+    if(solo<b.popSolo&&rng()<dt*.5){const side=rng()<.5?-1:1,x=side<0?-150:b.width+150;b.fish.push(new Fish(b,wpick(SOLO_W),{x,y:rr(H*.15,H*.55),sz:soloSz(b),dir:-side,tx:side<0?rr(200,800):b.width-rr(200,800),ty:rr(H*.2,H*.55)}));}
     if(b.schools.filter(x=>!x.home).length<b.popSchools.length&&rng()<dt*.1){const[k,r]=pick(b.popSchools),side=rng()<.5?-1:1;const sc=new School(b,k,ri(r[0],r[1]),side<0?-300:b.width+300,rr(H*.18,H*.45),-side);sc.tx=b.width/2;b.schools.push(sc);}
   }
   events.shark-=dt;if(events.shark<0){spawnShark();events.shark=rr(70,160);}
@@ -1089,6 +1263,7 @@ function update(dt){
   events.jelly-=dt;if(events.jelly<0){spawnJellies();events.jelly=rr(20,50);}
   events.chase-=dt;if(events.chase<0){startChase();events.chase=rr(10,25);}
   events.turtle-=dt;if(events.turtle<0){spawnTurtle();events.turtle=rr(55,130);}
+  for(const p of silt){p.x+=(SURGE*26+Math.sin(T*.3+p.ph)*3)*p.z*dt;p.y+=(Math.sin(T*.9+p.ph)*4+1.1)*dt;if(p.y>H+4){p.y=H*rr(.8,.9);p.x=rr(0,W);}}
   for(const p of particles){p.x+=p.vx*dt+SURGE*10*p.z*dt;p.y+=p.vy*dt+Math.sin(T*.5+p.x*.01)*2*dt;if(p.y>H+10)p.y=-10;if(p.y<-10)p.y=H+10;}
 }
 
@@ -1105,7 +1280,7 @@ function drawShadows(b,ox,oy){if(!SHADOW){SHADOW=mk(128,128);const x=SHADOW.getC
   tctx.globalCompositeOperation='source-over';tctx.clearRect(0,0,W,H);let any=false;const maxH=460*b.scale;
   const cast=(x,y,L,a)=>{const sx=x+(y<0?0:0),gy=b.top(x+40*b.scale),h=gy-y;if(h<0||h>maxH)return;const t=h/maxH,w=L*(.85+t*.9),al=a*(1-t)*(1-t)*clamp((SUN-.45)/.55,0,1)*(.6+.4*DAY);if(al<.02)return;
     const px=x+ox+h*.18;if(px<-w||px>W+w)return;tctx.globalAlpha=al;tctx.drawImage(SHADOW,px-w/2,gy+oy-w*.12+6*b.scale,w,w*.26);any=true;};
-  for(const f of b.fish)if(f.L>30*b.scale)cast(f.x,f.y,f.L,f.spec.beh=='cruise'?.6:.52);
+  for(const f of b.fish)if(f.L>30*b.scale)cast(f.x,f.y,f.L*(f.zk||1),f.spec.beh=='cruise'?.6:.52);
   for(const m of b.mantas)cast(m.x,m.y,m.L||m.S,.45);
   if(!any)return;tctx.globalAlpha=1;tctx.globalCompositeOperation='destination-in';tctx.drawImage(b.cmask||b.reef,ox,oy);
   ctx.drawImage(tmp,0,0);}
@@ -1120,6 +1295,7 @@ function drawBandDynamic(b){
   const vis=(x,m)=>x+ox>-m&&x+ox<W+m;
   if(!OFF.eels)for(const e of b.eels)if(vis(e.x,400))e.draw(c,e.x+ox,e.y+oy);
   for(const g of b.grass)if(vis(g.x,200))drawGrass(c,g,g.x+ox,g.y+oy);
+  if(typeof drawEggs=='function')drawEggs(b,c,ox,oy,vis);
   for(const cr of b.crawlers)if(vis(cr.x,100))cr.draw(c,cr.x+ox,cr.y+oy);
   if(!OFF.octo)for(const o of b.octos)if(vis(o.x,400))o.draw(c,ox,oy);
   if(!OFF.sway)for(const it of b.sway)if(vis(it.x,it.wid))drawSway(c,it.cv,it.x+ox,it.y+oy,it.wid,it.hgt,it.ph,it.kind=='soft'?.05:.03);
@@ -1129,10 +1305,10 @@ function drawBandDynamic(b){
   const fl=b.fish.slice().sort((a,b)=>a.L-b.L);
   if(!OFF.fish)for(const f of fl)if(vis(f.x,f.L*1.2))drawFish(c,f,f.x+ox,f.y+oy);
   for(const d of b.debris){if(!vis(d.x,10))continue;c.fillStyle=`rgba(225,215,190,${d.life*.75})`;c.beginPath();c.arc(d.x+ox,d.y+oy,d.r,0,TAU);c.fill();}
-  for(const bb of b.bubbles){if(!vis(bb.x,20))continue;const x=bb.x+ox,y=bb.y+oy,r=bb.r;
-    c.fillStyle='rgba(200,240,255,.12)';c.strokeStyle='rgba(230,250,255,.6)';c.lineWidth=Math.max(.7,r*.18);c.beginPath();c.arc(x,y,r,0,TAU);c.fill();c.stroke();
-    c.fillStyle='rgba(255,255,255,.8)';c.beginPath();c.arc(x-r*.35,y-r*.35,r*.28,0,TAU);c.fill();}
-  if(b.name!='far'&&!OFF.cdyn){c.globalCompositeOperation='source-atop';const pat=c.createPattern(caustic,'repeat');
+  if(!BUB)BUB=bubbleSprite();
+  for(const bb of b.bubbles){if(!vis(bb.x,20))continue;const r=Math.max(.9,bb.r),wb=r>2.5*b.scale?Math.sin(T*15+bb.ph)*.12:0,sx=1+wb,sy=(1-wb)*(r>4.5*b.scale?.82:1);
+    c.drawImage(BUB,bb.x+ox-r*sx,bb.y+oy-r*sy*(r>4.5*b.scale?1.1:1),2*r*sx,2*r*sy);}
+  if(b.name!='far'&&!OFF.cdyn&&LOOK.caustics!==false){c.globalCompositeOperation='source-atop';const pat=c.createPattern(caustic,'repeat');
     for(const[k,vx,vy,a]of[[1.1*b.scale+.3,16,10,.11],[.8*b.scale+.25,-12,7,.07]]){c.save();c.globalAlpha=a*(b.name=='near'?1:.7)*SUN*SUN*(.6+.4*DAY);
       c.translate(((ox+T*vx)%(512*k))-512*k,((T*vy)%(512*k))-512*k);c.scale(k,k);c.fillStyle=pat;c.fillRect(0,0,W/k+1024,H/k+1024);c.restore();}
     c.globalAlpha=1;c.globalCompositeOperation='source-over';}
@@ -1146,11 +1322,12 @@ function render(){
   for(const b of BANDS){
     const ox=-camLeft(b),oy=camy*b.par;
     if(b.name=='near'&&!OFF.rays)drawRays();
-    ctx.drawImage(b.reef,ox,oy);
-    if(b.name!='far'&&!OFF.creef)drawCaustics(b,ox,oy);
+    if(!b.noReef)ctx.drawImage(b.reef,ox,oy);
+    if(b.name!='far'&&!OFF.creef&&LOOK.caustics!==false)drawCaustics(b,ox,oy);
     if(b.name!='far'&&!OFF.shadow)drawShadows(b,ox,oy);
     drawBandDynamic(b);
   }
+  if(!OFF.silt)for(const p of silt){let x=p.x-camx*p.z;x=((x%W)+W)%W;const y=p.y+camy*p.z,k=clamp((y-H*.78)/(H*.1),0,1);if(k<=0)continue;ctx.fillStyle=`rgba(215,205,180,${p.a*k})`;ctx.fillRect(x,y,p.r,p.r);}
   if(FG2&&!OFF.fg2)ctx.drawImage(FG2,-100-camx*FG2.par,H-FG2.height+camy*FG2.par*.3+4);
   // surface shimmer
   if(!OFF.surface){tctx.globalCompositeOperation='source-over';tctx.clearRect(0,0,W,140);const pat=tctx.createPattern(causticSoft,'repeat');
@@ -1161,7 +1338,7 @@ function render(){
   if(!OFF.snow)for(const p of particles){let x=p.x-camx*p.z*.5;x=((x%W)+W)%W;const y=p.y+camy*p.z;
     if(p.z>1.3){const r=p.r*6,g=ctx.createRadialGradient(x,y,0,x,y,r);g.addColorStop(0,`rgba(220,245,255,${p.a*.14})`);g.addColorStop(1,'rgba(220,245,255,0)');ctx.fillStyle=g;ctx.fillRect(x-r,y-r,2*r,2*r);}
     else{ctx.fillStyle=`rgba(220,245,255,${p.a*p.z*.4})`;ctx.fillRect(x,y,p.r*p.z,p.r*p.z);}}
-  ctx.fillStyle=vignette;ctx.fillRect(0,0,W,H);
+  if(LOOK.vignette!==false){ctx.fillStyle=vignette;ctx.fillRect(0,0,W,H);}
 
   {const dim=(1-SUN)*.22+(1-DAY)*.16;if(dim>.005){ctx.globalAlpha=dim;ctx.fillStyle='#03182a';ctx.fillRect(0,0,W,H);}
    if(DAY<.98&&!OFF.tint){ctx.globalAlpha=(1-DAY)*.07;ctx.fillStyle='#ffb070';ctx.fillRect(0,0,W,H);}ctx.globalAlpha=1;}
@@ -1197,12 +1374,14 @@ function gradeEel(){const im=EEL_IMG;if(!im||im.egraded)return;const c=mk(im.wid
   x.globalCompositeOperation='copy';x.drawImage(M,0,0);c.egraded=true;c.graded=im.graded;EEL_IMG=c;}
 function gradeFish(){gradeCrawlers();gradeEel();for(const k in FRONT){const im=FRONT[k];if(im.graded)continue;const c=mk(im.width,im.height),x=c.getContext('2d');x.filter='saturate(.88) contrast(1.06) brightness(.97)';x.drawImage(im,0,0);x.filter='none';x.globalCompositeOperation='source-atop';
     const g=x.createLinearGradient(0,0,0,im.height);g.addColorStop(0,'rgba(235,250,255,.18)');g.addColorStop(.6,'rgba(0,30,55,.06)');g.addColorStop(1,'rgba(0,15,35,.38)');x.fillStyle=g;x.fillRect(0,0,im.width,im.height);x.fillStyle='rgba(30,120,160,.09)';x.fillRect(0,0,im.width,im.height);c.graded=true;FRONT[k]=c;}
+if(FXI.jelly_gold&&!FXI.jelly_gold.graded){const im=FXI.jelly_gold,c=mk(im.width,im.height),x=c.getContext('2d');x.filter='saturate(.72) brightness(.97)';x.drawImage(im,0,0);x.filter='none';
+    x.globalCompositeOperation='source-atop';x.fillStyle='rgba(40,130,170,.14)';x.fillRect(0,0,im.width,im.height);c.graded=true;FXI.jelly_gold=c;}
 for(const k in FXI){if(k.startsWith('jelly')||FXI[k].graded)continue;const im=FXI[k],c=mk(im.width,im.height),x=c.getContext('2d');x.drawImage(im,0,0);x.globalCompositeOperation='source-atop';
     const g=x.createLinearGradient(0,0,0,im.height);g.addColorStop(0,'rgba(220,245,255,.14)');g.addColorStop(1,'rgba(0,15,35,.38)');x.fillStyle=g;x.fillRect(0,0,im.width,im.height);x.fillStyle='rgba(30,120,160,.08)';x.fillRect(0,0,im.width,im.height);c.graded=true;FXI[k]=c;}
 for(const k in IMG){const im=IMG[k];if(im.graded)continue;const c=mk(im.width,im.height),x=c.getContext('2d');
-    x.filter='saturate(.78) contrast(1.04) brightness(.97)';x.drawImage(im,0,0);x.filter='none';x.globalCompositeOperation='source-atop';
-    const g=x.createLinearGradient(0,0,0,im.height);g.addColorStop(0,'rgba(235,250,255,.10)');g.addColorStop(.35,'rgba(200,235,250,0)');g.addColorStop(.7,'rgba(0,30,55,.12)');g.addColorStop(1,'rgba(0,15,35,.42)');
-    x.fillStyle=g;x.fillRect(0,0,im.width,im.height);x.fillStyle='rgba(30,120,160,.09)';x.fillRect(0,0,im.width,im.height);{const r=Math.max(2,Math.min(im.width,im.height)*.03),E=mk(c.width,c.height),ex=E.getContext('2d');ex.fillStyle='#3a90b5';ex.fillRect(0,0,E.width,E.height);ex.globalCompositeOperation='destination-out';ex.filter=`blur(${r}px)`;ex.drawImage(c,0,0);x.globalCompositeOperation='source-atop';x.globalAlpha=.4;x.drawImage(E,0,0);x.globalAlpha=1;}
+    const FG=LOOK.fishGrade,fxk=FG.fix&&FG.fix[k];x.filter=`saturate(${FG.sat}) contrast(1.05) brightness(.98)`+(fxk?' '+fxk:'');x.drawImage(im,0,0);x.filter='none';x.globalCompositeOperation='source-atop';
+    const g=x.createLinearGradient(0,0,0,im.height);g.addColorStop(0,`rgba(${FG.topCol},${FG.top})`);g.addColorStop(.35,`rgba(${FG.topCol==='235,250,255'?'200,235,250':FG.topCol},0)`);g.addColorStop(.7,`rgba(0,30,55,${FG.bot*.29})`);g.addColorStop(1,`rgba(0,15,35,${FG.bot})`);
+    x.fillStyle=g;x.fillRect(0,0,im.width,im.height);x.fillStyle=`rgba(30,120,160,${FG.blue})`;x.fillRect(0,0,im.width,im.height);{const r=Math.max(2,Math.min(im.width,im.height)*.03),E=mk(c.width,c.height),ex=E.getContext('2d');ex.fillStyle='#3a90b5';ex.fillRect(0,0,E.width,E.height);ex.globalCompositeOperation='destination-out';ex.filter=`blur(${r}px)`;ex.drawImage(c,0,0);x.globalCompositeOperation='source-atop';x.globalAlpha=LOOK.fishGrade.rim;x.drawImage(E,0,0);x.globalAlpha=1;}
     c.graded=true;IMG[k]=c;
     const d=mk(im.width,im.height),dx=d.getContext('2d');dx.drawImage(c,0,0);dx.globalCompositeOperation='source-atop';dx.fillStyle='rgb(4,16,26)';dx.fillRect(0,0,im.width,im.height);IMG_DK[k]=d;
     const mir=src=>{const q=mk(src.width,src.height),qx=q.getContext('2d');qx.translate(src.width,0);qx.scale(-1,1);qx.drawImage(src,0,0);return q;};IMG_M[k]=mir(c);IMG_DKM[k]=mir(d);
@@ -1218,7 +1397,7 @@ else if(qs.has('fpsprof')){for(let i=0;i<120;i++)update(1/30);const keys=['none'
     if(t0&&now-t0>2500){res.push(keys[ki]+':'+(n/((now-t0)/1000)).toFixed(0));if(keys[ki]!='none')OFF[keys[ki]]=0;ki++;if(ki>=keys.length){fetch('/__report?'+encodeURIComponent(res.join(' ')+' ua '+navigator.userAgent.slice(0,40)));return;}OFF[keys[ki]]=1;start=now;t0=0;}
     requestAnimationFrame(step);};requestAnimationFrame(step);}
 else if(qs.has('bench')){for(let i=0;i<300;i++)update(1/30);const run=()=>{const t0=performance.now();for(let i=0;i<10;i++){update(1/30);render();ctx.getImageData(0,0,1,1);}return(performance.now()-t0)/10;};const ms=run();const parts=[];for(const k of['cdyn','creef','rays','surface','snow','shadow']){OFF[k]=1;parts.push(k+':-'+(ms-run()).toFixed(0));OFF[k]=0;}
-  const t1=performance.now();for(let i=0;i<60;i++)update(1/30);const um=(performance.now()-t1)/60;document.getElementById('err').textContent=`BENCH frame ${ms.toFixed(1)}ms [${parts.join(' ')}] update ${um.toFixed(2)}ms fish ${BANDS.reduce((a,b)=>a+b.fish.length,0)}`;}
+  const t1=performance.now();for(let i=0;i<60;i++)update(1/30);const um=(performance.now()-t1)/60;const t2=performance.now();build();const bm=performance.now()-t2;document.getElementById('err').textContent=`BENCH frame ${ms.toFixed(1)}ms [${parts.join(' ')}] update ${um.toFixed(2)}ms build ${bm.toFixed(0)}ms fish ${BANDS.reduce((a,b)=>a+b.fish.length,0)}`;}
 else if(qs.has('swimtest')){ctx.fillStyle='#145a8a';ctx.fillRect(0,0,W,H);const ks=['bluetang','yellowtang','idol','shark'];
   ks.forEach((k,r)=>{const f=new Fish(BANDS[2],k,{x:0,y:0,dir:1,sz:1});f.L=k=='shark'?300:220;f.ampS=1;f.pitch=0;f.face=1;f.bend=0;
     for(let i=0;i<6;i++){f.phase=i/6*TAU;drawPhotoFish(ctx,f,170+i*315,140+r*270);}});}
@@ -1266,6 +1445,11 @@ else if(qs.has('film')){// filmstrip: follow one fish for n frames (debug tool)
     g.drawImage(cv,sx-zw/2,sy-zh/2,zw,zh,(i%cols)*cw,Math.floor(i/cols)*ch,cw,ch);
     g.fillStyle='#fff';g.font='20px monospace';g.fillText(`${f.key} t+${(i*st).toFixed(2)} face ${f.face.toFixed(2)} thr ${f.thrust.toFixed(2)}`,(i%cols)*cw+8,Math.floor(i/cols)*ch+24);}
   ctx.drawImage(G,0,0);}
+else if(qs.has('bake')){const sc=document.createElement('script');sc.src='bake_roku.js';sc.onload=()=>bakeRoku();document.body.appendChild(sc);}
+else if(qs.has('eggtest'))eggTest();
+else if(qs.has('jellytest')){for(let i=0;i<300;i++)update(1/30);render();const b=BANDS[2];['jelly_moon','jelly_gold'].forEach((k,r)=>{for(let i=0;i<6;i++){const j=new Jelly(b,0,0);if(!FXI[k])return;j.key=k;j.r=34;j.vx=0;j.ph=i/6*TAU;drawJellyPhoto(ctx,j,200+i*300,250+r*420);}});}
 else if(qs.has('t')){const n=+qs.get('t')*30;if(qs.has('shark'))events.shark=+qs.get('shark');for(let i=0;i<n;i++){if(qs.has('spawn')&&i==n-200){spawnTurtle();spawnManta();spawnJellies();{const b=BANDS[2];if(!b.octos.length)b.octos.push(new Octopus(b));const o=b.octos[0];o.x=camLeft(b)+W*.45;o.state='crawl';o.t=0;o.dur=99;}for(const j of BANDS.flatMap(b=>b.jellies))j.y=H*.6;}update(1/30);}render();}
 else{for(let i=0;i<60;i++)update(1/30);requestAnimationFrame(frame);}});
-</script></body></html>
+</script>
+<script src="eggs.js"></script>
+</body></html>

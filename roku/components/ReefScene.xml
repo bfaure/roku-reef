@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<component name="ReefScene" extends="Scene">
+  <!-- covered from the first frame: the scene starts in the splash/cover colour (init sets the graded one) -->
+  <interface>
+    <field id="close" type="boolean" value="false" />
+  </interface>
+  <script type="text/brightscript" uri="pkg:/components/ReefScene.brs" />
+  <children>
+    <Rectangle id="bg" width="1920" height="1080" color="0x062a44FF" />
+    <Group id="world" />
+  </children>
+</component>
