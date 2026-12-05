@@ -71,6 +71,8 @@ function rkVariant(vi){const v={bands:{}};
         for(let x=0;x<b.width;x+=16){meta.walk+=(x>60&&x<b.width-60&&!cr.blocked(x)&&b.top(x)<H*.95)?'1':'0';meta.octo+=(oc&&!oc.blocked(x))?'1':'0';}
         meta.floor=[Math.round(H-85*b.scale),Math.round(H-45*b.scale)];}}
     meta.top=[];for(let x=0;x<b.width;x+=16)meta.top.push(Math.round(b.top(x)));
+    // see-through openings in the reef (arches, cave mouths): shadows must never fall across them
+    meta.voids=(b.voids||[]).map(v=>v.map(Math.round));
     meta.emit=(b.emitters||[]).map(e=>[Math.round(e.x),Math.round(e.y)]);
     meta.anem=(b.anemones||[]).map(a=>[Math.round(a.x),Math.round(a.y),Math.round(a.wid||60),Math.round(a.hgt||60)]);
     meta.eggs=(b.eggs||[]).map(e=>({kind:e.kind,x:Math.round(e.x),y:Math.round(e.y),w:Math.round(e.wid),h:Math.round(e.hgt||0),
@@ -122,21 +124,44 @@ function rkFishSheet(sp,vkey,scale){const f=new Fish(BANDS[2],sp,{x:0,y:0,dir:1,
 // a short cross-fade at the narrow point, which is a little taller (nearer) and darker (we're seeing its back edge-on).
 // (The yellow tang's 'head-on' photo is really a 3/4 view, much wider than the narrowed body; fading it in made a
 // different-looking fish pop in for two frames, so this turn doesn't use it.)
-function rkSquashTurn(f,k,BW,BH){const sm=x=>x<=0?0:x>=1?1:x*x*(3-2*x),th=Math.PI*sm(k),cs=Math.cos(th),w=Math.max(.22,Math.abs(cs)),edge=1-Math.abs(cs);
+function rkSquashTurn(f,k,BW,BH){const sm=x=>x<=0?0:x>=1?1:x*x*(3-2*x);
   const side=mk(BW,BH);f.turnT=-1;f.dir=1;f.phase=k*TAU*.7;f.ampS=.5;drawPhotoFish(side.getContext('2d'),f,BW/2,BH/2);
-  const c=mk(BW,BH),x=c.getContext('2d'),sy=1+.05*edge,wr=clamp((cs+.2)/.4,0,1);// wr: weight of the right-facing view
-  const put=(mir,a)=>{x.save();x.globalAlpha=a;x.translate(BW/2,BH/2);x.scale(mir?-w:w,sy);x.drawImage(side,-BW/2,-BH/2);x.restore();};
+  // body in vertical strips, each foreshortened by its own heading: the head (right) swings round a little ahead of the
+  // tail, so the body curves through the turn. Widths use |cos| (never under 20%) and the facing flips for the whole fish
+  // at once, so there's no fold. Strips nearer the camera (the head as it comes round) are drawn slightly taller.
+  const L=f.L,NS=40,sw=BW/NS,thm=Math.PI*sm(k),cm=Math.cos(thm),edge=1-Math.abs(cm);
+  const strips=[];let acc=0;
+  for(let i=0;i<NS;i++){const s0=(i+.5)*sw-BW/2,q=clamp((s0+.55*L)/L,0,1),th=Math.PI*sm(clamp((k-.5)*1.3+.5+(q-.5)*.4,0,1)),w=Math.max(.2,Math.abs(Math.cos(th)))*sw;
+    strips.push({i,x:acc,w,vy:1+.07*Math.sin(th)*q});acc+=w;}
+  const off=BW/2-strips[NS>>1].x,R=mk(BW,BH),rx=R.getContext('2d');
+  for(const t of strips){const hh=BH*t.vy;rx.drawImage(side,t.i*sw,0,sw,BH,off+t.x,BH/2-hh/2,t.w+.7,hh);}
+  const c=mk(BW,BH),x=c.getContext('2d'),wr=clamp((cm+.05)/.1,0,1);// wr: weight of the right-facing view (a blend only in the last few degrees: wider, it showed as a double image)
+  const put=(mir,a)=>{x.save();x.globalAlpha=a;if(mir){x.translate(BW,0);x.scale(-1,1);}x.drawImage(R,0,0);x.restore();};
   if(wr>=.5){put(false,1);if(wr<1)put(true,1-wr);}else{put(true,1);if(wr>0)put(false,wr);}
-  x.globalCompositeOperation='source-atop';x.fillStyle=`rgba(0,12,20,${.28*edge*edge})`;x.fillRect(0,0,BW,BH);x.globalCompositeOperation='source-over';
-  side.width=0;return c;}
+  // rounded shading while it's narrow: the side toward the sun (upper left) lit, the far side in shadow
+  if(edge>.05){const b=rkBBox(c);if(b){const g=x.createLinearGradient(b[0],0,b[2],0);g.addColorStop(0,`rgba(255,248,232,${.3*edge})`);g.addColorStop(.45,'rgba(255,248,232,0)');
+      g.addColorStop(.55,'rgba(0,12,20,0)');g.addColorStop(1,`rgba(0,12,20,${.42*edge})`);x.globalCompositeOperation='source-atop';x.fillStyle=g;x.fillRect(0,0,BW,BH);
+      x.fillStyle=`rgba(0,12,20,${.14*edge*edge})`;x.fillRect(0,0,BW,BH);x.globalCompositeOperation='source-over';}}
+  side.width=R.width=0;return c;}
 // one PNG per frame: <pre><i>.png. With mirror, frames N..2N-1 are the left-facing copies: Roku can't mirror a sprite
 // (a negative scale is ignored, or turns the sprite upside down once it's rotated), so they're baked.
+// crop: render every frame first, then cut them all to the union of their content (horizontally symmetric about the
+// centre, so the mirrored frames use the same box): the gliders' frames were ~28% empty, and on the Roku every pixel of
+// a frame costs load time & upload when it's shown. Returns cy = where the original centre is in the cropped frame.
+const RK_LOOK_DEFAULT={};
+function rkFramesCropped(pre,N,fw,fh,draw,mirror){const fr=[];
+  for(let i=0;i<N;i++){const c=mk(fw,fh),x=c.getContext('2d');x.save();draw(x,i,0,0);x.restore();fr.push(c);}
+  let b=null;for(const c of fr){const q=rkBBox(c);if(q)b=b?[Math.min(b[0],q[0]),Math.min(b[1],q[1]),Math.max(b[2],q[2]),Math.max(b[3],q[3])]:q;}
+  const x0=Math.max(0,Math.min(b[0],fw-1-b[2])-2),y0=Math.max(0,b[1]-2),y1=Math.min(fh,b[3]+3),W2=fw-2*x0,H2=y1-y0,o=mk(W2,H2),ox=o.getContext('2d');
+  const out=(name,src,mir)=>{ox.setTransform(1,0,0,1,0,0);ox.clearRect(0,0,W2,H2);if(mir)ox.setTransform(-1,0,0,1,W2,0);ox.drawImage(src,x0,y0,W2,H2,0,0,W2,H2);rkPNG(name,o);};
+  fr.forEach((c,i)=>{out(`${pre}${i}.png`,c,false);if(mirror)out(`${pre}${i+N}.png`,c,true);c.width=0;});
+  return{pre,fw:W2,fh:H2,cy:Math.round(fh/2-y0),n:mirror?N*2:N,half:N,mir:!!mirror};}
 function rkFrames(pre,N,fw,fh,draw,mirror){const cv=mk(fw,fh),x=cv.getContext('2d'),M=mk(fw,fh),mx=M.getContext('2d');
   for(let i=0;i<N;i++){x.clearRect(0,0,fw,fh);x.save();draw(x,i,0,0);x.restore();rkPNG(`${pre}${i}.png`,cv);
     if(mirror){mx.setTransform(1,0,0,1,0,0);mx.clearRect(0,0,fw,fh);mx.setTransform(-1,0,0,1,fw,0);mx.drawImage(cv,0,0);rkPNG(`${pre}${i+N}.png`,M);}}
   return{pre,fw,fh,n:mirror?N*2:N,half:N,mir:!!mirror};}
 function rkGlider(key,L,N){const im=FXI[key];if(!im)return null;const g=new Glider(BANDS[2],key,1,0);g.L=L;g.vy=0;const h=im.height*L/im.width,fw=Math.ceil(L*1.12),fh=Math.ceil(h*1.3)+4;
-  const r=rkFrames(`gl_${key}_`,N,fw,fh,(x,i,cx,cy)=>{g.ph=i/N*TAU;g.draw(x,cx+fw/2,cy+fh/2);},true);return Object.assign(r,{kind:g.kind,L});}
+  const r=((window.RK_LOOK||RK_LOOK_DEFAULT).cropGliders?rkFramesCropped:rkFrames)(`gl_${key}_`,N,fw,fh,(x,i,cx,cy)=>{g.ph=i/N*TAU;g.draw(x,cx+fw/2,cy+fh/2);},true);return Object.assign(r,{kind:g.kind,L});}
 function rkCrawler(key){const im=FXI[key];if(!im)return null;const T0=T,cr=new Crawler(BANDS[2],key);cr.gone=false;cr.w=100;cr.tilt=0;cr.dir=1;cr.faceS=1;cr.x=0;cr.noShadow=true;
   const h=im.height*cr.w/im.width,fw=Math.ceil(cr.w*1.35),fh=Math.ceil(h*1.3)+10,NW=8,NP=6;
   const r=rkFrames(`cr_${key}_`,NW+NP,fw,fh,(x,i)=>{if(i<NW){cr.speed=20;cr.ph=i/NW*TAU/2.2;T=T0;}else{cr.speed=0;cr.ph=0;T=(i-NW)/NP*TAU/2.3;}cr.draw(x,fw/2,fh-6);},CRAWL[key].kind!='crab');
@@ -223,12 +248,14 @@ function bakeRoku(){try{
   // the Roku's share of the look preset (poc/index.html LOOKS): which solo species, how big, how many fish, camera, vignette
   const RL={reef:{solo:null,soloScale:1.15,vignette:true,panSpeed:1,column:false,depth:0,
       pop:{near:{school:[9,12],cloud:[5,7],solo:5,soloSz:[.82,1.15]},mid:{school:[8,11],cloud:[0,0],solo:5,soloSz:[.82,1.15]}}},
-    clear:{solo:['queenangel','idol','bluetang','yellowtang','butterfly'],soloScale:1.7,vignette:false,panSpeed:.4,column:true,depth:.17,caustics:false,glN:{turtle:36,ray:24},jellyN:24,jellySolid:true,jellyOp:1,turn:'squash',swimAmp:1.15,fishShadows:true,
+    clear:{solo:['queenangel','idol','bluetang','yellowtang','butterfly'],soloScale:1.7,vignette:false,panSpeed:.4,column:true,depth:.17,caustics:false,
+      // which photo to use where a species has several: clown_a has a strong green-cyan cast (its white stripes are mint)
+      photo:{clown:'clown_b'},glN:{turtle:36,ray:36},cropGliders:true,jellyN:24,jellySolid:true,jellyOp:1,turn:'squash',swimAmp:1.15,fishShadows:true,
       pop:{near:{school:[6,8],cloud:[4,6],solo:4,soloSz:[1.15,1.4]},mid:{school:[5,7],cloud:[0,0],solo:2,soloSz:[1,1.2]}}}}[LOOK.name];
   meta.look=Object.assign({name:LOOK.name},RL);
   window.RK_FISH={turn:RL.turn||'spine',swimAmp:RL.swimAmp||.8};window.RK_LOOK=RL;
   const species=[...new Set([...(RL.solo||Object.keys(SOLO_W)),'gramma','clown','anthias','chromis','shark'])].filter(k=>!['grouper','trigger','parrot','lion'].includes(k));
-  for(const sp of species){const ph=(PHOTO[sp]||[]).filter(k=>IMG[k]);if(!ph.length)continue;meta.fish[sp]=rkFishSheet(sp,ph[0],RL.solo&&RL.solo.includes(sp)?RL.soloScale:1.15);}
+  for(const sp of species){const ph=(PHOTO[sp]||[]).filter(k=>IMG[k]);if(!ph.length)continue;const pref=(RL.photo||{})[sp];if(pref&&ph.includes(pref))ph.unshift(pref);meta.fish[sp]=rkFishSheet(sp,ph[0],RL.solo&&RL.solo.includes(sp)?RL.soloScale:1.15);}
   meta.solo=Object.fromEntries(Object.entries(SOLO_W).filter(([k])=>meta.fish[k]&&(!RL.solo||RL.solo.includes(k))));
   // frames per stroke cycle: each is its own PNG loaded as it's needed (only two per creature in memory at a time), so
   // more frames cost package space, not texture memory. 12 left each pose on screen ~0.5 s, cross-fading into the next

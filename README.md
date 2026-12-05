@@ -159,8 +159,16 @@ The Roku app lives in `roku/`. It is a SceneGraph/BrightScript port of the proto
   - a clearer tail beat
   - a cleaner turn: the whole fish narrows smoothly as it swings round, instead of folding at a hinge, which showed a hard vertical cut mid-turn
   - soft shadows on the reef below them when they swim close to it
-- turtles: 36 frames per stroke instead of 12, and rays and mantas 24, so poses no longer sit for half a second and cross-fade (they load one at a time, so this costs package space, not texture memory)
+- turtles, rays and mantas: 36 frames per stroke instead of 12, so poses no longer sit for half a second and cross-fade (they load one at a time, so this costs package space, not texture memory)
 - jellyfish: twice the frames; solid instead of see-through (the browser glows them with a blend mode the TV doesn't have), the moon jelly milky white, and no stripes in the tentacles
+- shadows only ever fall on the reef or sand: each sits below the lowest point of the reef surface across its width, fades on very uneven ground, and never crosses an arch opening. The shark, turtles and rays cast them too
+- turns look less flat: the head swings round slightly ahead of the tail, the near end grows a little, and the narrow body is shaded like a rounded shape
+- clownfish use the photo with true colours (the other one has a strong green cast)
+- smoothness on the TV, measured with the hitch log (`reef: HITCH` lines and the `worst`/`long ticks` stats on port 8085):
+  - jellyfish are capped at 6 and expire. They rise only a few pixels a second, so before they piled up into the dozens, each loading frames several times a second, and stutter grew the longer it ran
+  - only one big visitor (shark, turtle or ray) is on screen at a time; two together overloaded the graphics for a few frames a second
+  - the shark's sheet is loaded at start-up, because loading it on arrival stalled for ~120 ms
+  - the turtle and ray frames are cropped to their content
 - paler, sharper sand: twice the texture resolution, finer grain, and patches of coral gravel; the foreground bank is in focus instead of blurred and blue
 - caustics were tried as two drifting copies of a light pattern but looked like webs sliding over the reef, so they're off (`caustics:false` in the bake's look settings). Convincing caustics would need an animated loop, which this TV's memory and drawing time can't afford
 

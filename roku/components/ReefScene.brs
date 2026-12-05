@@ -32,7 +32,7 @@ sub init()
   m.fadeDir = 2 : m.fade = 1.0 : m.waitT = 0.0 : m.fadeInRate = 1.2
   m.wait = []
   m.variant = Int(Rnd(0) * m.meta.variants.Count())
-  m.ticks = 0 : m.workMs = 0 : m.statT = 0.0
+  m.ticks = 0 : m.workMs = 0 : m.statT = 0.0 : m.hMax = 0 : m.hN = 0
   buildStatic()
   loadVariant(m.variant)
   m.clock = CreateObject("roTimespan")
@@ -334,6 +334,13 @@ sub buildStatic()
     p.uri = img(vg.uri) : p.width = vg.w : p.height = vg.h : p.translation = [vg.x, vg.y]
     m.wait.Push(p)
   end for
+  ' the shark's sprite sheet (the largest single texture, ~7 MB) is loaded once here, under the start-up cover, and kept:
+  ' loaded when the shark arrived, its upload stalled the render thread for ~120 ms (a visible hitch)
+  if m.meta.fish.DoesExist("shark")
+    m.sharkPre = w.createChild("Poster")
+    m.sharkPre.uri = img(m.meta.fish.shark.sheet) : m.sharkPre.width = 2 : m.sharkPre.height = 2 : m.sharkPre.opacity = 0
+    m.wait.Push(m.sharkPre)
+  end if
   m.dim = w.createChild("Rectangle")
   m.dim.width = 1920 : m.dim.height = 1080 : m.dim.color = m.colors.dim : m.dim.opacity = 0
   m.fadeR = w.createChild("Rectangle")
@@ -389,6 +396,7 @@ sub loadVariant(vi as integer)
   for each b in m.bands
     bm = v.bands[b.name]
     b.par = bm.par : b.scale = bm.scale : b.width = bm.width : b.top = bm.top
+    if bm.DoesExist("voids") then b.voids = bm.voids else b.voids = []
     clearChildren(b.tiles)
     clearChildren(b.under)
     clearChildren(b.swayG)
@@ -754,28 +762,64 @@ sub drawFish(f as object, camL as float)
   s.g.translation = [f.x - s.ax, f.y - s.ay]
 end sub
 
-' the shadow a fish casts on the reef (as the browser draws it): darker & tighter close to the reef, fading out by ~460 px
-' above it, offset as if the sun were high and a little to one side, and only when the sun is out
+' the shadow a fish (or the shark, a turtle, a ray) casts on the reef, as the browser draws it: darker & tighter close
+' to the reef, fading out by ~460 px above it, offset as if the sun were high and a little to one side, only when the
+' sun is out. It must only ever fall on the reef or sand, never on the water behind it: so its visible top edge is put
+' at the lowest point of the reef surface across its whole width, it fades where the ground under it is very uneven,
+' and it's hidden if it would overlap an opening in the reef (arch, cave mouth).
 sub fishShadow(f as object)
   b = f.b : s = b.scale
-  gy = topAtL(b, f.x + 40 * s)
-  h = gy - f.y : maxH = 460 * s
+  h = topAtL(b, f.x + 40 * s) - f.y : maxH = 460 * s
   sunK = cl((m.SUN - 0.3) / 0.5, 0, 1)
   if h < 0 or h > maxH or sunK < 0.05
-    if f.shdOn then f.shd.visible = false : f.shdOn = false
-    return
+    shadowOff(f) : return
   end if
   t = h / maxH
-  p = f.shd
-  ' size & strength change slowly: every other tick (each field set costs render-thread time); position every tick
   if not f.shdOn or (m.ticks + f.slot) mod 2 = 0
     zk = 1.0 : if f.DoesExist("zk") then zk = f.zk
-    f.shw = f.L * zk * (1.0 + t * 1.1)
-    p.width = f.shw : p.height = f.shw * 0.28
-    p.opacity = 0.75 * (1 - t) * (1 - t) * sunK
+    f.shw = f.L * zk * (1.0 + t * 1.1) : f.sht = t
   end if
-  p.translation = [f.x + h * 0.18 - f.shw / 2, gy - f.shw * 0.14 + 6 * s]
+  w = f.shw : hh = w * 0.28 : cx = f.x + h * 0.18
+  ' reef surface under the visible part of the shadow (the texture has faded out beyond ~80% of its radius)
+  lo = -1.0e9 : hi = 1.0e9
+  for i = -2 to 2
+    y = topAtL(b, cx + i * w * 0.2)
+    if y > lo then lo = y
+    if y < hi then hi = y
+  end for
+  cy = lo + hh * 0.4
+  if cy > m.H then shadowOff(f) : return
+  fade = 1.0 : d = lo - hi
+  if d > hh * 1.2 then fade = cl(1 - (d - hh * 1.2) / (hh * 2), 0, 1)
+  if fade > 0 and b.DoesExist("voids")
+    x0 = cx - w * 0.42 : x1 = cx + w * 0.42 : y0 = cy - hh * 0.4 : y1 = cy + hh * 0.4
+    for each v in b.voids
+      if x1 > v[0] and x0 < v[2] and y1 > v[1] and y0 < v[3] then fade = 0
+    end for
+  end if
+  if fade <= 0.02 then shadowOff(f) : return
+  p = f.shd
+  if not f.shdOn or (m.ticks + f.slot) mod 2 = 0
+    p.width = w : p.height = hh
+    p.opacity = 0.75 * (1 - f.sht) * (1 - f.sht) * sunK * fade
+  end if
+  p.translation = [cx - w / 2, cy - hh / 2]
   if not f.shdOn then p.visible = true : f.shdOn = true
+end sub
+
+sub shadowOff(f as object)
+  if f.shdOn then f.shd.visible = false : f.shdOn = false
+end sub
+
+' a shadow Poster for a visitor (shark, turtle, ray) in the near reef, when the look has fish shadows
+sub addShadow(o as object)
+  o.shd = invalid : o.shdOn = false : o.slot = 0
+  if m.look.DoesExist("fishShadows") and o.b.name = "near"
+    if m.look.fishShadows
+      o.shd = o.b.under.createChild("Poster")
+      o.shd.uri = img("fish_shadow.png") : o.shd.visible = false
+    end if
+  end if
 end sub
 
 ' ---------------------------------------------------------------------------- visitors: shark, turtles & rays, jellies
@@ -798,6 +842,7 @@ sub spawnShark()
   f.turnT = -1.0
   f.spr = newFishSprite(b.life, sh, b.blend, op)
   f.spr.g.scale = [f.k, f.k]
+  addShadow(f)
   m.shark = f
 end sub
 
@@ -816,10 +861,12 @@ sub updShark(dt as float)
   sx = f.x - camLeft(b.par)
   if sx < -f.L * 2 - 400 or sx > m.W + f.L * 2 + 400
     b.life.removeChild(f.spr.g)
+    if f.shd <> invalid then b.under.removeChild(f.shd)
     m.shark = invalid
     return
   end if
   setFishFrame(f.spr, f.sh, fishFrame(f))
+  if f.shd <> invalid then fishShadow(f)
   f.spr.g.rotation = cl(-f.pitch * f.dir, -0.07, 0.07)
   f.spr.g.translation = [f.x - f.spr.ax, f.y - f.spr.ay]
 end sub
@@ -844,7 +891,10 @@ sub spawnGlider()
   op = 1.0 : if b.blend <> invalid then op = 0.9
   g.base = dirBase(gm, dir)
   g.spr = newSprite(b.life, gm, b.blend, g.base, g.base + gm.half - 1, op)
+  g.cy = gm.fh / 2 : if gm.DoesExist("cy") then g.cy = gm.cy
+  g.spr.g.scaleRotateCenter = [gm.fw / 2, g.cy]
   g.spr.g.scale = [g.k, g.k]
+  addShadow(g)
   m.gliders.Push(g)
 end sub
 
@@ -854,16 +904,20 @@ sub spawnJellies()
     keys.Push(k)
   end for
   if keys.Count() = 0 then return
+  ' at most 6 at a time: they rise only a few px/s, so uncapped they piled up into the dozens over a few minutes (each
+  ' one loading a new frame several times a second), which is what made the screensaver stutter more the longer it ran
+  if m.jellies.Count() >= 4 then return
   b = m.bands[1] : if Rnd(0) < 0.6 then b = m.bands[0]
   x0 = camLeft(b.par) + rr(150, m.W - 150)
-  n = Int(rr(1, 4.99))
+  n = Int(rr(1, 4.99)) : if n > 6 - m.jellies.Count() then n = 6 - m.jellies.Count()
   for i = 1 to n
     key = keys[Int(Rnd(0) * keys.Count())]
     jm = m.meta.jellies[key]
     r = rr(18, 38) : if key = "jelly_gold" then r = r * 0.8
-    j = {jm: jm, b: b, x: x0 + rr(-150, 150) * b.scale, y: m.H + rr(40, 250) * b.scale, k: r * b.scale / jm.r, ph: rr(0, 6.28), vx: rr(-8, 8) * b.scale}
+    j = {jm: jm, b: b, x: x0 + rr(-150, 150) * b.scale, y: m.H + rr(40, 250) * b.scale, k: r * b.scale / jm.r, ph: rr(0, 6.28), vx: rr(-8, 8) * b.scale, life: rr(150, 240), op: 1.0, vis: true}
     jop = 0.9
     if m.look.DoesExist("jellyOp") then jop = m.look.jellyOp
+    j.op = jop
     j.spr = newSprite(b.life, jm, b.blend, 0, jm.n - 1, jop)
     j.spr.g.scale = [j.k, j.k]
     m.jellies.Push(j)
@@ -1181,8 +1235,17 @@ end sub
 
 ' ---------------------------------------------------------------------------- frame
 sub onTick()
-  dt = m.clock.TotalMilliseconds() / 1000.0
+  rawMs = m.clock.TotalMilliseconds()
+  dt = rawMs / 1000.0
   m.clock.Mark()
+  ' stutter diagnostics: worst gap between ticks & how many ran long (a steady 30 Hz is ~33 ms); a long one is logged
+  ' at once with what was going on, so hitches can be matched to their cause
+  if rawMs > m.hMax then m.hMax = rawMs
+  if rawMs > 45 then m.hN = m.hN + 1
+  if rawMs > 70 and m.T > 5
+    shk = 0 : if m.shark <> invalid then shk = 1
+    print "reef: HITCH "; rawMs; " ms (gliders "; m.gliders.Count(); ", jellies "; m.jellies.Count(); ", shark "; shk; ", fade "; m.fadeDir; ")"
+  end if
   if dt > 0.1 then dt = 0.1
   m.work.Mark()
   m.T = m.T + dt
@@ -1291,11 +1354,13 @@ sub onTick()
     sx = g.x - camLeft(b.par)
     if sx < -g.L * 2 or sx > m.W + g.L * 2
       b.life.removeChild(g.spr.g)
+      if g.shd <> invalid then b.under.removeChild(g.shd)
     else
+      if g.shd <> invalid then fishShadow(g)
       fpos = g.ph / m.TAU * g.gm.half : fr = Int(fpos) : if fr >= g.gm.half then fr = g.gm.half - 1
       setBlend(g.spr, g.gm, fr + g.base, (fr + 1) mod g.gm.half + g.base, fpos - fr)
       g.spr.g.rotation = Sin(g.ph * 0.5) * 0.035
-      g.spr.g.translation = [g.x - g.gm.fw / 2, g.y - g.gm.fh / 2]
+      g.spr.g.translation = [g.x - g.gm.fw / 2, g.y - g.cy]
       keep.Push(g)
     end if
   end for
@@ -1309,22 +1374,48 @@ sub onTick()
     nx = (fr + 1) mod j.jm.n : a = fpos - fr
     j.y = j.y - ((j.jm.thrust[fr] * (1 - a) + j.jm.thrust[nx] * a) * 50 - 7) * j.b.scale * dt
     j.x = j.x + (j.vx + m.SURGE * 7 * j.b.scale) * dt
-    if j.y < -300
+    j.life = j.life - dt
+    sx = j.x - camLeft(j.b.par)
+    if j.y < -300 or j.life < -3 or sx < -m.W or sx > m.W * 2
       j.b.life.removeChild(j.spr.g)
     else
-      setBlend(j.spr, j.jm, fr, nx, a)
-      j.spr.g.translation = [j.x - j.jm.fw / 2, j.y - j.jm.fh * 0.35]
+      ' off screen: hidden and not animated (no frame loads)
+      vis = sx > -200 and sx < m.W + 200
+      if vis <> j.vis then j.vis = vis : j.spr.g.visible = vis
+      if vis
+        ' at the end of its time it fades out over 3 s
+        if j.life < 0 then setSpriteOpacity(j.spr, j.op * cl(1 + j.life / 3, 0, 1))
+        setBlend(j.spr, j.jm, fr, nx, a)
+        j.spr.g.translation = [j.x - j.jm.fw / 2, j.y - j.jm.fh * 0.35]
+      end if
       keep.Push(j)
     end if
   end for
   m.jellies = keep
   ' events
   m.ev.shark = m.ev.shark - dt
-  if m.ev.shark < 0 then spawnShark() : m.ev.shark = rr(70, 160)
+  ' one big visitor at a time: measured on the TV, a shark and a turtle/ray on screen together (or two turtles/rays)
+  ' push the render past 33 ms for a few frames in every second (a visible stutter); each on its own is smooth.
+  ' A visitor that's due while another is passing waits for it to leave.
+  big = m.gliders.Count() : if m.shark <> invalid then big = big + 1
+  if m.ev.shark < 0
+    if big = 0
+      spawnShark() : m.ev.shark = rr(70, 160) : print "reef: event shark"
+      big = big + 1
+    else
+      m.ev.shark = rr(8, 15)
+    end if
+  end if
   m.ev.glider = m.ev.glider - dt
-  if m.ev.glider < 0 then spawnGlider() : m.ev.glider = rr(45, 100)
+  if m.ev.glider < 0
+    if big = 0
+      spawnGlider() : m.ev.glider = rr(45, 100) : print "reef: event glider"
+    else
+      m.ev.glider = rr(8, 15)
+    end if
+  end if
   m.ev.jelly = m.ev.jelly - dt
-  if m.ev.jelly < 0 then spawnJellies() : m.ev.jelly = rr(20, 50)
+  if m.ev.jelly < 0 then spawnJellies() : m.ev.jelly = rr(20, 50) : print "reef: event jellies "; m.jellies.Count()
   ' light: rays pulse and drift (every other tick is plenty)
   m.ticks = m.ticks + 1
   if m.ticks mod 2 = 0
@@ -1352,15 +1443,20 @@ sub onTick()
   m.workMs = m.workMs + m.work.TotalMilliseconds()
   m.statT = m.statT + dt
   if m.statT >= 5
+    nJv = 0 : nSh = 0
+    for each j in m.jellies
+      if j.vis then nJv = nJv + 1
+    end for
+    if m.shark <> invalid then nSh = 1
     nShd = 0
     for each b in m.bands
       for each f in b.fish
         if f.shdOn = true then nShd = nShd + 1
       end for
     end for
-    msg = "reef: " + Str(Int(m.ticks / m.statT * 10) / 10) + " ticks/s, sim " + Str(Int(m.workMs / m.ticks * 10) / 10) + " ms/tick, fish " + Str(nFish) + ", shadows " + Str(nShd) + ", variant " + Str(m.variant)
+    msg = "reef: " + Str(Int(m.ticks / m.statT * 10) / 10) + " ticks/s, sim " + Str(Int(m.workMs / m.ticks * 10) / 10) + " ms/tick, fish " + Str(nFish) + ", shadows " + Str(nShd) + ", variant " + Str(m.variant) + ", worst" + Str(m.hMax) + " ms, long ticks" + Str(m.hN) + " | gl" + Str(m.gliders.Count()) + " jv" + Str(nJv) + " sh" + Str(nSh)
     print msg
     m.hud.text = msg
-    m.statT = 0 : m.ticks = 0 : m.workMs = 0
+    m.statT = 0 : m.ticks = 0 : m.workMs = 0 : m.hMax = 0 : m.hN = 0
   end if
 end sub
