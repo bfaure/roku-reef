@@ -89,8 +89,8 @@ function rkVariant(vi){const v={bands:{}};
 const RK_TILT=.3;
 function rkFishSheet(sp,vkey,scale){const f=new Fish(BANDS[2],sp,{x:0,y:0,dir:1,sz:1});f.asset=Object.assign({key:vkey},FISH_ASSETS[vkey]);
   const fk=Object.keys(window.FRONT_ASSETS||{}).filter(k=>FRONT_ASSETS[k].side==vkey&&FRONT[k]);f.front=fk[0]||null;
-  const shark=sp=='shark',sc=shark?.72:(scale||1.15),base=PHOTO_LEN[sp]||SPECS[sp].len;f.L=base*sc;f.zd=0;f.pitch=0;f.prS=0;f.flash=0;
-  const a=f.asset,ar=a.h/a.w,BW=Math.ceil(f.L*1.5),BH=Math.ceil(f.L*Math.max(ar*2.2,.6)),nS=shark?10:12,nT=shark?0:16;
+  const RFS=window.RK_FISH||{},shark=sp=='shark',sc=shark?(RFS.sharkScale||.72):(scale||1.15),base=PHOTO_LEN[sp]||SPECS[sp].len;f.L=base*sc;f.zd=0;f.pitch=0;f.prS=0;f.flash=0;
+  const a=f.asset,ar=a.h/a.w,BW=Math.ceil(f.L*1.5),BH=Math.ceil(f.L*Math.max(ar*2.2,.6)),nS=shark?(RFS.sharkFrames||10):12,nT=shark?0:16;
   // render every frame into a big box, centre at (BW/2,BH/2)
   const RF=window.RK_FISH||{turn:'spine',swimAmp:.8};
   const draw=(i)=>{const c=mk(BW,BH),x=c.getContext('2d');if(i<nS){f.turnT=-1;f.dir=1;f.phase=i/nS*TAU;f.ampS=RF.swimAmp;}else{const k=(i-nS+.5)/nT;
@@ -250,10 +250,14 @@ function bakeRoku(){try{
       pop:{near:{school:[9,12],cloud:[5,7],solo:5,soloSz:[.82,1.15]},mid:{school:[8,11],cloud:[0,0],solo:5,soloSz:[.82,1.15]}}},
     clear:{solo:['queenangel','idol','bluetang','yellowtang','butterfly'],soloScale:1.7,vignette:false,panSpeed:.4,column:true,depth:.17,caustics:false,
       // which photo to use where a species has several: clown_a has a strong green-cyan cast (its white stripes are mint)
-      photo:{clown:'clown_b'},glN:{turtle:36,ray:36},cropGliders:true,jellyN:24,jellySolid:true,jellyOp:1,turn:'squash',swimAmp:1.15,fishShadows:true,
+      photo:{clown:'clown_b'},
+      // shark: 16 tail frames (10 gave ~5 poses a second) cross-faded on the TV; baked a little smaller and shown smaller
+      sharkFrames:16,sharkScale:.66,sharkSz:[.74,.94],sharkBlend:true,
+      // the spiny lobster photo is head-on: two long antennae in a V over splayed legs, which reads as a spider
+      crawlers:['crab_a','crab_b','hermit_a','shrimp_a'],glN:{turtle:36,ray:36},cropGliders:true,jellyN:24,jellySolid:true,jellyOp:1,turn:'squash',swimAmp:1.15,fishShadows:true,
       pop:{near:{school:[6,8],cloud:[4,6],solo:4,soloSz:[1.15,1.4]},mid:{school:[5,7],cloud:[0,0],solo:2,soloSz:[1,1.2]}}}}[LOOK.name];
   meta.look=Object.assign({name:LOOK.name},RL);
-  window.RK_FISH={turn:RL.turn||'spine',swimAmp:RL.swimAmp||.8};window.RK_LOOK=RL;
+  window.RK_FISH={turn:RL.turn||'spine',swimAmp:RL.swimAmp||.8,sharkFrames:RL.sharkFrames,sharkScale:RL.sharkScale};window.RK_LOOK=RL;
   const species=[...new Set([...(RL.solo||Object.keys(SOLO_W)),'gramma','clown','anthias','chromis','shark'])].filter(k=>!['grouper','trigger','parrot','lion'].includes(k));
   for(const sp of species){const ph=(PHOTO[sp]||[]).filter(k=>IMG[k]);if(!ph.length)continue;const pref=(RL.photo||{})[sp];if(pref&&ph.includes(pref))ph.unshift(pref);meta.fish[sp]=rkFishSheet(sp,ph[0],RL.solo&&RL.solo.includes(sp)?RL.soloScale:1.15);}
   meta.solo=Object.fromEntries(Object.entries(SOLO_W).filter(([k])=>meta.fish[k]&&(!RL.solo||RL.solo.includes(k))));
@@ -262,7 +266,7 @@ function bakeRoku(){try{
   const GN=RL.glN||{turtle:12,ray:12},JN=RL.jellyN||12;
   for(const[k,L]of[['turtle_a',300],['turtle_b',300],['manta_a',400],['ray_a',320]]){const g=rkGlider(k,L,k.startsWith('turtle')?GN.turtle:GN.ray);if(g)meta.gliders[k]=g;}
   for(const k of['jelly_moon','jelly_gold']){const j=rkJelly(k,JN,RL.jellySolid);if(j)meta.jellies[k]=j;}
-  rkCrawlerShadow();rkFishShadow();meta.crawlers={};for(const k of['crab_a','crab_b','hermit_a','lobster_a','shrimp_a']){const c=rkCrawler(k);if(c)meta.crawlers[k]=c;}
+  rkCrawlerShadow();rkFishShadow();meta.crawlers={};for(const k of(RL.crawlers||['crab_a','crab_b','hermit_a','lobster_a','shrimp_a'])){const c=rkCrawler(k);if(c)meta.crawlers[k]=c;}
   meta.octo=rkOcto();
   meta.fx=rkFx();
   rkPost('meta.json',JSON.stringify(meta),'application/json');rkLog('meta written');

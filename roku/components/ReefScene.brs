@@ -238,6 +238,42 @@ sub setFishFrame(s as object, sh as object, fr as integer)
   s.fr = fr
 end sub
 
+' a sheet sprite that cross-fades between two frames: two clipped windows onto the same sheet texture (no extra
+' memory, unlike more frames), the lower one on frame fr at full opacity, the upper on the next frame fading in. When fr
+' moves on, the lower window takes the frame the upper one had just finished fading in, so there's no jump.
+function newBlendSheet(parent as object, sh as object, blend as dynamic, op as float) as object
+  g = parent.createChild("Group")
+  wins = []
+  for k = 0 to 1
+    w = g.createChild("Group") : p = w.createChild("Poster")
+    p.uri = img(sh.sheet) : p.width = sh.sw : p.height = sh.sh
+    if blend <> invalid then p.blendColor = blend
+    p.opacity = op
+    if m.fadeDir >= 1 then m.wait.Push(p)
+    wins.Push({w: w, p: p, fr: -1, cw: -1, ch: -1})
+  end for
+  return {g: g, wins: wins, ax: 0, ay: 0, op: op, vis: true, rot: 0.0, fr: -1}
+end function
+
+sub setSheetWin(s as object, win as object, sh as object, fr as integer)
+  if win.fr = fr then return
+  c = sh.cells[fr]
+  win.p.translation = [-c[0], -c[1]]
+  if c[2] <> win.cw or c[3] <> win.ch
+    win.cw = c[2] : win.ch = c[3] : win.w.clippingRect = [0, 0, c[2], c[3]]
+  end if
+  if c[4] <> s.ax or c[5] <> s.ay
+    s.ax = c[4] : s.ay = c[5] : s.g.scaleRotateCenter = [c[4], c[5]]
+  end if
+  win.fr = fr
+end sub
+
+sub setSheetBlend(s as object, sh as object, fr as integer, nx as integer, a as float)
+  setSheetWin(s, s.wins[0], sh, fr)
+  setSheetWin(s, s.wins[1], sh, nx)
+  s.wins[1].p.opacity = s.op * a
+end sub
+
 ' sheet layout: swim right [0, nS), swim left [nS, 2nS), turn right->left [2nS, 2nS+nT) (played backwards for left->right)
 function fishFrame(f as object) as integer
   sh = f.sh
@@ -833,14 +869,17 @@ sub spawnShark()
   if sh = invalid then return
   b = m.bands[1] : if Rnd(0) < 0.4 then b = m.bands[0]
   dir = 1 : if Rnd(0) < 0.5 then dir = -1
-  L = sh.L * rr(0.85, 1.1) * b.scale
+  sz = [0.85, 1.1] : if m.look.DoesExist("sharkSz") then sz = m.look.sharkSz
+  L = sh.L * rr(sz[0], sz[1]) * b.scale
   cL = camLeft(b.par)
   if dir > 0 then x = cL - L * 0.8 else x = cL + m.W + L * 0.8
   y = rr(m.H * 0.25, m.H * 0.48)
   f = {sh: sh, b: b, x: x, y: y, baseY: y, L: L, k: L / sh.bakedL, dir: dir, spd: sh.speed * b.scale * rr(0.9, 1.1), ph: 0.0, pitch: 0.0, vy: 0.0, seed: rr(0, 100)}
   op = 1.0 : if b.blend <> invalid then op = 0.9
   f.turnT = -1.0
-  f.spr = newFishSprite(b.life, sh, b.blend, op)
+  f.blend = m.look.DoesExist("sharkBlend")
+  if f.blend then f.blend = m.look.sharkBlend
+  if f.blend then f.spr = newBlendSheet(b.life, sh, b.blend, op) else f.spr = newFishSprite(b.life, sh, b.blend, op)
   f.spr.g.scale = [f.k, f.k]
   addShadow(f)
   m.shark = f
@@ -865,7 +904,14 @@ sub updShark(dt as float)
     m.shark = invalid
     return
   end if
-  setFishFrame(f.spr, f.sh, fishFrame(f))
+  if f.blend
+    ' cross-fade between neighbouring tail frames (two windows onto the same sheet: no extra texture memory)
+    fpos = f.ph / m.TAU * f.sh.nS : fr = Int(fpos) : if fr >= f.sh.nS then fr = f.sh.nS - 1
+    base = 0 : if f.dir < 0 then base = f.sh.nS
+    setSheetBlend(f.spr, f.sh, fr + base, (fr + 1) mod f.sh.nS + base, fpos - fr)
+  else
+    setFishFrame(f.spr, f.sh, fishFrame(f))
+  end if
   if f.shd <> invalid then fishShadow(f)
   f.spr.g.rotation = cl(-f.pitch * f.dir, -0.07, 0.07)
   f.spr.g.translation = [f.x - f.spr.ax, f.y - f.spr.ay]

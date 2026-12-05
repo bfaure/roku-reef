@@ -163,7 +163,9 @@ The Roku app lives in `roku/`. It is a SceneGraph/BrightScript port of the proto
 - jellyfish: twice the frames; solid instead of see-through (the browser glows them with a blend mode the TV doesn't have), the moon jelly milky white, and no stripes in the tentacles
 - shadows only ever fall on the reef or sand: each sits below the lowest point of the reef surface across its width, fades on very uneven ground, and never crosses an arch opening. The shark, turtles and rays cast them too
 - turns look less flat: the head swings round slightly ahead of the tail, the near end grows a little, and the narrow body is shaded like a rounded shape
-- clownfish use the photo with true colours (the other one has a strong green cast)
+- clownfish use the photo with true colours (the other one has a strong green cast), brightened to match the other fish
+- the shark's tail has 16 frames (was 10, about 5 poses a second) cross-faded through two windows onto the same sheet. It's baked and shown a little smaller to pay for the frames
+- no spiny lobster: its head-on photo (two long antennae in a V over splayed legs) read as a spider
 - smoothness on the TV, measured with the hitch log (`reef: HITCH` lines and the `worst`/`long ticks` stats on port 8085):
   - jellyfish are capped at 6 and expire. They rise only a few pixels a second, so before they piled up into the dozens, each loading frames several times a second, and stutter grew the longer it ran
   - only one big visitor (shark, turtle or ray) is on screen at a time; two together overloaded the graphics for a few frames a second
