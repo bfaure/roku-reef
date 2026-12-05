@@ -79,6 +79,15 @@ function cl(v as float, a as float, b as float) as float
   return v
 end function
 
+' reef height between the 16 px samples (linear), so things that follow it (fish shadows) glide instead of stepping
+function topAtL(b as object, x as float) as float
+  u = x / 16 : i = Int(u) : n = b.top.Count()
+  if i < 0 then return b.top[0]
+  if i >= n - 1 then return b.top[n - 1]
+  fr = u - i
+  return b.top[i] + (b.top[i + 1] - b.top[i]) * fr
+end function
+
 function topAt(b as object, x as float) as float
   i = Int(x / 16)
   n = b.top.Count()
@@ -489,7 +498,7 @@ function newFish(b as object, sp as string, x as float, y as float, o as object)
   if m.look.DoesExist("fishShadows") and b.name = "near" and L > 30 * b.scale
     if m.look.fishShadows
       f.shd = b.under.createChild("Poster")
-      f.shd.uri = img("cr_shadow.png") : f.shd.visible = false
+      f.shd.uri = img("fish_shadow.png") : f.shd.visible = false
     end if
   end if
   if f.school = invalid then pickTarget(f)
@@ -727,9 +736,7 @@ sub drawFish(f as object, camL as float)
     return
   end if
   setFishFrame(s, sh, fishFrame(f))
-  if f.shd <> invalid
-    if (m.ticks + f.slot) mod 2 = 0 then fishShadow(f)
-  end if
+  if f.shd <> invalid then fishShadow(f)
   if f.turnT >= 0 then rot = 0.0 else rot = cl(-f.pitch * f.dir, -0.3, 0.3)
   if Abs(rot - s.rot) > 0.01
     s.rot = rot
@@ -751,7 +758,7 @@ end sub
 ' above it, offset as if the sun were high and a little to one side, and only when the sun is out
 sub fishShadow(f as object)
   b = f.b : s = b.scale
-  gy = topAt(b, f.x + 40 * s)
+  gy = topAtL(b, f.x + 40 * s)
   h = gy - f.y : maxH = 460 * s
   sunK = cl((m.SUN - 0.3) / 0.5, 0, 1)
   if h < 0 or h > maxH or sunK < 0.05
@@ -759,15 +766,15 @@ sub fishShadow(f as object)
     return
   end if
   t = h / maxH
-  zk = 1.0 : if f.DoesExist("zk") then zk = f.zk
-  w = f.L * zk * (0.85 + t * 0.9)
-  ' (x2: the shared shadow sprite is only half-opaque at its centre; the browser's is fully opaque)
-  a = 2.0 * (1 - t) * (1 - t) * sunK
-  if a > 1 then a = 1
   p = f.shd
-  p.width = w : p.height = w * 0.26
-  p.translation = [f.x + h * 0.18 - w / 2, gy - w * 0.12 + 6 * s]
-  p.opacity = a
+  ' size & strength change slowly: every other tick (each field set costs render-thread time); position every tick
+  if not f.shdOn or (m.ticks + f.slot) mod 2 = 0
+    zk = 1.0 : if f.DoesExist("zk") then zk = f.zk
+    f.shw = f.L * zk * (1.0 + t * 1.1)
+    p.width = f.shw : p.height = f.shw * 0.28
+    p.opacity = 0.75 * (1 - t) * (1 - t) * sunK
+  end if
+  p.translation = [f.x + h * 0.18 - f.shw / 2, gy - f.shw * 0.14 + 6 * s]
   if not f.shdOn then p.visible = true : f.shdOn = true
 end sub
 

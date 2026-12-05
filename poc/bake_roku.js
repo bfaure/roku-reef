@@ -144,6 +144,10 @@ function rkCrawler(key){const im=FXI[key];if(!im)return null;const T0=T,cr=new C
   // Roku cross-fades two frames and pulsed with each step. Ellipse centre & radii in frame pixels (cr_shadow.png)
   const rw=cr.w*.4;
   T=T0;return Object.assign(r,{nW:NW,nP:NP,w:cr.w,ay:fh-6,kind:CRAWL[key].kind,wr:CRAWL[key].w,shadow:[Math.round(fw/2),Math.round(fh-6-h*.12),Math.round(rw),Math.round(rw*.3)]});}
+// fish shadow on the reef: very soft (a long, gentle falloff with no defined rim), wider than the crab's
+function rkFishShadow(){const w=256,h=72,c=mk(w,h),x=c.getContext('2d'),g=x.createRadialGradient(0,0,0,0,0,1);
+  for(const[t,a]of[[0,.8],[.2,.66],[.4,.42],[.6,.2],[.8,.06],[1,0]])g.addColorStop(t,`rgba(0,10,18,${a})`);
+  x.translate(w/2,h/2);x.scale(w/2,h/2);x.fillStyle=g;x.fillRect(-1,-1,2,2);rkPNG('fish_shadow.png',c);}
 function rkCrawlerShadow(){const w=128,h=40,c=mk(w,h),x=c.getContext('2d'),g=x.createRadialGradient(0,0,0,0,0,1);
   g.addColorStop(0,'rgba(0,8,14,.5)');g.addColorStop(.55,'rgba(0,8,14,.22)');g.addColorStop(1,'rgba(0,8,14,0)');
   x.translate(w/2,h/2);x.scale(w/2,h/2);x.fillStyle=g;x.fillRect(-1,-1,2,2);rkPNG('cr_shadow.png',c);}
@@ -213,7 +217,7 @@ function bakeRoku(){try{
   meta.solo=Object.fromEntries(Object.entries(SOLO_W).filter(([k])=>meta.fish[k]&&(!RL.solo||RL.solo.includes(k))));
   for(const[k,L,N]of[['turtle_a',300,12],['turtle_b',300,12],['manta_a',400,12],['ray_a',320,12]]){const g=rkGlider(k,L,N);if(g)meta.gliders[k]=g;}
   for(const k of['jelly_moon','jelly_gold']){const j=rkJelly(k,12);if(j)meta.jellies[k]=j;}
-  rkCrawlerShadow();meta.crawlers={};for(const k of['crab_a','crab_b','hermit_a','lobster_a','shrimp_a']){const c=rkCrawler(k);if(c)meta.crawlers[k]=c;}
+  rkCrawlerShadow();rkFishShadow();meta.crawlers={};for(const k of['crab_a','crab_b','hermit_a','lobster_a','shrimp_a']){const c=rkCrawler(k);if(c)meta.crawlers[k]=c;}
   meta.octo=rkOcto();
   meta.fx=rkFx();
   rkPost('meta.json',JSON.stringify(meta),'application/json');rkLog('meta written');
