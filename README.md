@@ -159,6 +159,8 @@ The Roku app lives in `roku/`. It is a SceneGraph/BrightScript port of the proto
   - a clearer tail beat
   - a cleaner turn: the whole fish narrows smoothly as it swings round, instead of folding at a hinge, which showed a hard vertical cut mid-turn
   - soft shadows on the reef below them when they swim close to it
+- turtles: 36 frames per stroke instead of 12, and rays and mantas 24, so poses no longer sit for half a second and cross-fade (they load one at a time, so this costs package space, not texture memory)
+- jellyfish: twice the frames; solid instead of see-through (the browser glows them with a blend mode the TV doesn't have), the moon jelly milky white, and no stripes in the tentacles
 - paler, sharper sand: twice the texture resolution, finer grain, and patches of coral gravel; the foreground bank is in focus instead of blurred and blue
 - caustics were tried as two drifting copies of a light pattern but looked like webs sliding over the reef, so they're off (`caustics:false` in the bake's look settings). Convincing caustics would need an animated loop, which this TV's memory and drawing time can't afford
 

@@ -862,7 +862,9 @@ sub spawnJellies()
     jm = m.meta.jellies[key]
     r = rr(18, 38) : if key = "jelly_gold" then r = r * 0.8
     j = {jm: jm, b: b, x: x0 + rr(-150, 150) * b.scale, y: m.H + rr(40, 250) * b.scale, k: r * b.scale / jm.r, ph: rr(0, 6.28), vx: rr(-8, 8) * b.scale}
-    j.spr = newSprite(b.life, jm, b.blend, 0, jm.n - 1, 0.9)
+    jop = 0.9
+    if m.look.DoesExist("jellyOp") then jop = m.look.jellyOp
+    j.spr = newSprite(b.life, jm, b.blend, 0, jm.n - 1, jop)
     j.spr.g.scale = [j.k, j.k]
     m.jellies.Push(j)
   end for

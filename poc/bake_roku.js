@@ -156,8 +156,23 @@ function rkOcto(){const ks=OCTO.filter(k=>FXI[k]);if(!ks.length)return null;cons
   const r=rkFrames(`octo_`,NC+NR,fw,fh,(x,i)=>{if(i<NC){o.state='crawl';o.cyc=i/NC*TAU;o.ph=0;o.bph=0;T=T0;}else{const u=(i-NC)/NR;o.state='rest';o.t=1;o.dur=99;o.cyc=0;o.bph=u*TAU;o.ph=u*2.2;T=T0+u*2.4;}
     o.draw(x,fw/2,fh*.82);});
   T=T0;return Object.assign(r,{nC:NC,nR:NR,w:o.w,ay:Math.round(fh*.82)});}
-function rkJelly(key,N){if(!FXI[key])return null;const j=new Jelly(BANDS[2],0,0);j.key=key;j.r=40;j.vx=0;const im=FXI[key],w=j.r*3.4,h=im.height*w/im.width,fw=Math.ceil(w*1.4),fh=Math.ceil(h*1.3)+4;
-  const r=rkFrames(`jelly_${key}_`,N,fw,fh,(x,i,cx,cy)=>{j.ph=i/N*TAU;drawJellyPhoto(x,j,cx+fw/2,cy+h*.42);});
+// solid (clear look): the browser glows jellies with a screen blend; on the Roku they're plain alpha, where the photo's
+// own transparency (at most 68-90% opaque) made them washed-out and see-through. So: the strip gaps the slice renderer
+// leaves (thin horizontal stripes) filled from the rows above & below, the alpha raised so the bell reads as solid, and
+// the colour lifted a little toward the browser's glow
+function rkJellySolid(x,fw,fh,key){const c=x.canvas,T2=mk(fw,fh),t=T2.getContext('2d');t.drawImage(c,0,0);
+  t.globalCompositeOperation='destination-over';t.globalAlpha=.9;t.drawImage(c,0,1);t.drawImage(c,0,-1);t.globalAlpha=1;t.globalCompositeOperation='source-over';
+  const im=t.getImageData(0,0,fw,fh),d=im.data,ka=key=='jelly_gold'?1.55:1.4;
+  for(let i=0;i<d.length;i+=4){if(!d[i+3])continue;d[i+3]=Math.min(255,d[i+3]*ka);}
+  t.putImageData(im,0,0);t.globalCompositeOperation='source-atop';if(key=='jelly_gold'){t.fillStyle='rgba(255,236,190,.12)';t.fillRect(0,0,fw,fh);}
+  else{// moon jelly: milky white, not the photo's tan (desaturated on a copy cut back to its shape: a blend mode would
+    // also paint the empty pixels), lifted with a cool white that the warm colour grade brings back to neutral
+    const U=mk(fw,fh),u=U.getContext('2d');u.drawImage(T2,0,0);u.globalCompositeOperation='saturation';u.fillStyle='rgba(128,128,128,.7)';u.fillRect(0,0,fw,fh);
+    u.globalCompositeOperation='destination-in';u.drawImage(T2,0,0);t.globalCompositeOperation='copy';t.drawImage(U,0,0);U.width=0;
+    t.globalCompositeOperation='source-atop';t.fillStyle='rgba(215,235,255,.45)';t.fillRect(0,0,fw,fh);}
+  x.clearRect(0,0,fw,fh);x.drawImage(T2,0,0);T2.width=0;}
+function rkJelly(key,N,solid){if(!FXI[key])return null;const j=new Jelly(BANDS[2],0,0);j.key=key;j.r=40;j.vx=0;const im=FXI[key],w=j.r*3.4,h=im.height*w/im.width,fw=Math.ceil(w*1.4),fh=Math.ceil(h*1.3)+4;
+  const r=rkFrames(`jelly_${key}_`,N,fw,fh,(x,i,cx,cy)=>{j.ph=i/N*TAU;drawJellyPhoto(x,j,cx+fw/2,cy+h*.42);if(solid){x.save();x.setTransform(1,0,0,1,0,0);rkJellySolid(x,fw,fh,key);x.restore();}});
   // vertical thrust per frame (jellyPulse) so the Roku moves the bell in step with its stroke
   r.thrust=[...Array(N)].map((_,i)=>+Math.max(0,-jellyPulse(i/N*TAU)).toFixed(3));return Object.assign(r,{w,r:j.r});}
 function rkFx(){const fx={};
@@ -167,7 +182,7 @@ function rkFx(){const fx={};
   // tiles horizontally every 512 px. It fades in from the top (open water above the reef stays clear), is strongest on
   // the upper reef and weaker toward the sand, like light that has come through more water
   // (the fade-in at the top is kept short: on this fill-rate-bound TV every transparent pixel of a layer still costs)
-  {const C=mk(1024,640),x=C.getContext('2d');for(const[cx,cy]of[[0,0],[512,0],[0,512],[512,512]])x.drawImage(caustic,cx,cy);
+  if((window.RK_LOOK||{}).caustics){const C=mk(1024,640),x=C.getContext('2d');for(const[cx,cy]of[[0,0],[512,0],[0,512],[512,512]])x.drawImage(caustic,cx,cy);
    const g=x.createLinearGradient(0,0,0,640);g.addColorStop(0,'rgba(0,0,0,0)');g.addColorStop(.18,'rgba(0,0,0,1)');g.addColorStop(.6,'rgba(0,0,0,.8)');g.addColorStop(1,'rgba(0,0,0,.4)');
    x.globalCompositeOperation='destination-in';x.fillStyle=g;x.fillRect(0,0,1024,640);rkPNG('caustic.png',C);fx.caustic={uri:'caustic.png',w:1024,h:640,period:512};C.width=0;}
   // surface shimmer strip: tileable horizontally every 1024 px, fading out downward
@@ -208,15 +223,18 @@ function bakeRoku(){try{
   // the Roku's share of the look preset (poc/index.html LOOKS): which solo species, how big, how many fish, camera, vignette
   const RL={reef:{solo:null,soloScale:1.15,vignette:true,panSpeed:1,column:false,depth:0,
       pop:{near:{school:[9,12],cloud:[5,7],solo:5,soloSz:[.82,1.15]},mid:{school:[8,11],cloud:[0,0],solo:5,soloSz:[.82,1.15]}}},
-    clear:{solo:['queenangel','idol','bluetang','yellowtang','butterfly'],soloScale:1.7,vignette:false,panSpeed:.4,column:true,depth:.17,caustics:false,turn:'squash',swimAmp:1.15,fishShadows:true,
+    clear:{solo:['queenangel','idol','bluetang','yellowtang','butterfly'],soloScale:1.7,vignette:false,panSpeed:.4,column:true,depth:.17,caustics:false,glN:{turtle:36,ray:24},jellyN:24,jellySolid:true,jellyOp:1,turn:'squash',swimAmp:1.15,fishShadows:true,
       pop:{near:{school:[6,8],cloud:[4,6],solo:4,soloSz:[1.15,1.4]},mid:{school:[5,7],cloud:[0,0],solo:2,soloSz:[1,1.2]}}}}[LOOK.name];
   meta.look=Object.assign({name:LOOK.name},RL);
-  window.RK_FISH={turn:RL.turn||'spine',swimAmp:RL.swimAmp||.8};
+  window.RK_FISH={turn:RL.turn||'spine',swimAmp:RL.swimAmp||.8};window.RK_LOOK=RL;
   const species=[...new Set([...(RL.solo||Object.keys(SOLO_W)),'gramma','clown','anthias','chromis','shark'])].filter(k=>!['grouper','trigger','parrot','lion'].includes(k));
   for(const sp of species){const ph=(PHOTO[sp]||[]).filter(k=>IMG[k]);if(!ph.length)continue;meta.fish[sp]=rkFishSheet(sp,ph[0],RL.solo&&RL.solo.includes(sp)?RL.soloScale:1.15);}
   meta.solo=Object.fromEntries(Object.entries(SOLO_W).filter(([k])=>meta.fish[k]&&(!RL.solo||RL.solo.includes(k))));
-  for(const[k,L,N]of[['turtle_a',300,12],['turtle_b',300,12],['manta_a',400,12],['ray_a',320,12]]){const g=rkGlider(k,L,N);if(g)meta.gliders[k]=g;}
-  for(const k of['jelly_moon','jelly_gold']){const j=rkJelly(k,12);if(j)meta.jellies[k]=j;}
+  // frames per stroke cycle: each is its own PNG loaded as it's needed (only two per creature in memory at a time), so
+  // more frames cost package space, not texture memory. 12 left each pose on screen ~0.5 s, cross-fading into the next
+  const GN=RL.glN||{turtle:12,ray:12},JN=RL.jellyN||12;
+  for(const[k,L]of[['turtle_a',300],['turtle_b',300],['manta_a',400],['ray_a',320]]){const g=rkGlider(k,L,k.startsWith('turtle')?GN.turtle:GN.ray);if(g)meta.gliders[k]=g;}
+  for(const k of['jelly_moon','jelly_gold']){const j=rkJelly(k,JN,RL.jellySolid);if(j)meta.jellies[k]=j;}
   rkCrawlerShadow();rkFishShadow();meta.crawlers={};for(const k of['crab_a','crab_b','hermit_a','lobster_a','shrimp_a']){const c=rkCrawler(k);if(c)meta.crawlers[k]=c;}
   meta.octo=rkOcto();
   meta.fx=rkFx();
