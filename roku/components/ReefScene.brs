@@ -484,6 +484,14 @@ function newFish(b as object, sp as string, x as float, y as float, o as object)
   op = 1.0 : if b.blend <> invalid then op = 0.9
   f.spr = newFishSprite(b.life, sh, b.blend, op)
   f.spr.g.scale = [f.k, f.k]
+  ' a soft shadow on the reef below (clear look, near reef): in b.under, so over the rock & sand but under corals & fish
+  f.shd = invalid : f.shdOn = false
+  if m.look.DoesExist("fishShadows") and b.name = "near" and L > 30 * b.scale
+    if m.look.fishShadows
+      f.shd = b.under.createChild("Poster")
+      f.shd.uri = img("cr_shadow.png") : f.shd.visible = false
+    end if
+  end if
   if f.school = invalid then pickTarget(f)
   b.fish.Push(f)
   return f
@@ -712,8 +720,16 @@ sub drawFish(f as object, camL as float)
     s.vis = vis
     s.g.visible = vis
   end if
-  if not vis then return
+  if not vis
+    if f.shd <> invalid
+      if f.shdOn then f.shd.visible = false : f.shdOn = false
+    end if
+    return
+  end if
   setFishFrame(s, sh, fishFrame(f))
+  if f.shd <> invalid
+    if (m.ticks + f.slot) mod 2 = 0 then fishShadow(f)
+  end if
   if f.turnT >= 0 then rot = 0.0 else rot = cl(-f.pitch * f.dir, -0.3, 0.3)
   if Abs(rot - s.rot) > 0.01
     s.rot = rot
@@ -729,6 +745,30 @@ sub drawFish(f as object, camL as float)
     end if
   end if
   s.g.translation = [f.x - s.ax, f.y - s.ay]
+end sub
+
+' the shadow a fish casts on the reef (as the browser draws it): darker & tighter close to the reef, fading out by ~460 px
+' above it, offset as if the sun were high and a little to one side, and only when the sun is out
+sub fishShadow(f as object)
+  b = f.b : s = b.scale
+  gy = topAt(b, f.x + 40 * s)
+  h = gy - f.y : maxH = 460 * s
+  sunK = cl((m.SUN - 0.3) / 0.5, 0, 1)
+  if h < 0 or h > maxH or sunK < 0.05
+    if f.shdOn then f.shd.visible = false : f.shdOn = false
+    return
+  end if
+  t = h / maxH
+  zk = 1.0 : if f.DoesExist("zk") then zk = f.zk
+  w = f.L * zk * (0.85 + t * 0.9)
+  ' (x2: the shared shadow sprite is only half-opaque at its centre; the browser's is fully opaque)
+  a = 2.0 * (1 - t) * (1 - t) * sunK
+  if a > 1 then a = 1
+  p = f.shd
+  p.width = w : p.height = w * 0.26
+  p.translation = [f.x + h * 0.18 - w / 2, gy - w * 0.12 + 6 * s]
+  p.opacity = a
+  if not f.shdOn then p.visible = true : f.shdOn = true
 end sub
 
 ' ---------------------------------------------------------------------------- visitors: shark, turtles & rays, jellies
@@ -1303,7 +1343,13 @@ sub onTick()
   m.workMs = m.workMs + m.work.TotalMilliseconds()
   m.statT = m.statT + dt
   if m.statT >= 5
-    msg = "reef: " + Str(Int(m.ticks / m.statT * 10) / 10) + " ticks/s, sim " + Str(Int(m.workMs / m.ticks * 10) / 10) + " ms/tick, fish " + Str(nFish) + ", variant " + Str(m.variant)
+    nShd = 0
+    for each b in m.bands
+      for each f in b.fish
+        if f.shdOn = true then nShd = nShd + 1
+      end for
+    end for
+    msg = "reef: " + Str(Int(m.ticks / m.statT * 10) / 10) + " ticks/s, sim " + Str(Int(m.workMs / m.ticks * 10) / 10) + " ms/tick, fish " + Str(nFish) + ", shadows " + Str(nShd) + ", variant " + Str(m.variant)
     print msg
     m.hud.text = msg
     m.statT = 0 : m.ticks = 0 : m.workMs = 0

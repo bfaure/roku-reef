@@ -90,7 +90,10 @@ function rkFishSheet(sp,vkey,scale){const f=new Fish(BANDS[2],sp,{x:0,y:0,dir:1,
   const shark=sp=='shark',sc=shark?.72:(scale||1.15),base=PHOTO_LEN[sp]||SPECS[sp].len;f.L=base*sc;f.zd=0;f.pitch=0;f.prS=0;f.flash=0;
   const a=f.asset,ar=a.h/a.w,BW=Math.ceil(f.L*1.5),BH=Math.ceil(f.L*Math.max(ar*2.2,.6)),nS=shark?10:12,nT=shark?0:16;
   // render every frame into a big box, centre at (BW/2,BH/2)
-  const draw=(i)=>{const c=mk(BW,BH),x=c.getContext('2d');if(i<nS){f.turnT=-1;f.dir=1;f.phase=i/nS*TAU;f.ampS=.8;}else{const k=(i-nS+.5)/nT;f.turnT=k;f.dir=1;f.phase=k*TAU*.7;f.ampS=.6;}
+  const RF=window.RK_FISH||{turn:'spine',swimAmp:.8};
+  const draw=(i)=>{const c=mk(BW,BH),x=c.getContext('2d');if(i<nS){f.turnT=-1;f.dir=1;f.phase=i/nS*TAU;f.ampS=RF.swimAmp;}else{const k=(i-nS+.5)/nT;
+      if(RF.turn=='squash')return rkSquashTurn(f,k,BW,BH);
+      f.turnT=k;f.dir=1;f.phase=k*TAU*.7;f.ampS=.6;}
     drawPhotoFish(x,f,BW/2,BH/2);return c;};
   const swim=[...Array(nS)].map((_,i)=>draw(i)),turn=[...Array(nT)].map((_,i)=>draw(nS+i));
   const union=frames=>{let b=null;for(const c of frames){const q=rkBBox(c);if(!q)continue;b=b?[Math.min(b[0],q[0]),Math.min(b[1],q[1]),Math.max(b[2],q[2]),Math.max(b[3],q[3])]:q;}return b||[0,0,BW-1,BH-1];};
@@ -113,6 +116,19 @@ function rkFishSheet(sp,vkey,scale){const f=new Fish(BANDS[2],sp,{x:0,y:0,dir:1,
   const name=`fish_${sp}.png`;rkPNG(name,cv);rkLog(`fish ${sp}: ${SW}x${SH} = ${(SW*SH*4/1048576).toFixed(1)} MB`);
   const m=Object.assign({},MOTION.default,MOTION[sp]||{});
   return{sheet:name,sw:SW,sh:SH,cells,nS,nT,bakedL:f.L,L:base,speed:SPECS[sp].speed,beh:SPECS[sp].beh,gait:m.gait,turn:m.turn,beat:m.beat,mb:+(SW*SH*4/1048576).toFixed(2)};}
+// Turn without the fold (clear look): the browser turns the head ahead of the tail, so mid-turn the body folds at a
+// hinge, which shows as a hard vertical cut. Here the whole side view narrows smoothly (cos of the heading) as the fish
+// swings round to face us, never thinner than ~22%, then widens again facing the other way. The two facings swap with
+// a short cross-fade at the narrow point, which is a little taller (nearer) and darker (we're seeing its back edge-on).
+// (The yellow tang's 'head-on' photo is really a 3/4 view, much wider than the narrowed body; fading it in made a
+// different-looking fish pop in for two frames, so this turn doesn't use it.)
+function rkSquashTurn(f,k,BW,BH){const sm=x=>x<=0?0:x>=1?1:x*x*(3-2*x),th=Math.PI*sm(k),cs=Math.cos(th),w=Math.max(.22,Math.abs(cs)),edge=1-Math.abs(cs);
+  const side=mk(BW,BH);f.turnT=-1;f.dir=1;f.phase=k*TAU*.7;f.ampS=.5;drawPhotoFish(side.getContext('2d'),f,BW/2,BH/2);
+  const c=mk(BW,BH),x=c.getContext('2d'),sy=1+.05*edge,wr=clamp((cs+.2)/.4,0,1);// wr: weight of the right-facing view
+  const put=(mir,a)=>{x.save();x.globalAlpha=a;x.translate(BW/2,BH/2);x.scale(mir?-w:w,sy);x.drawImage(side,-BW/2,-BH/2);x.restore();};
+  if(wr>=.5){put(false,1);if(wr<1)put(true,1-wr);}else{put(true,1);if(wr>0)put(false,wr);}
+  x.globalCompositeOperation='source-atop';x.fillStyle=`rgba(0,12,20,${.28*edge*edge})`;x.fillRect(0,0,BW,BH);x.globalCompositeOperation='source-over';
+  side.width=0;return c;}
 // one PNG per frame: <pre><i>.png. With mirror, frames N..2N-1 are the left-facing copies: Roku can't mirror a sprite
 // (a negative scale is ignored, or turns the sprite upside down once it's rotated), so they're baked.
 function rkFrames(pre,N,fw,fh,draw,mirror){const cv=mk(fw,fh),x=cv.getContext('2d'),M=mk(fw,fh),mx=M.getContext('2d');
@@ -188,9 +204,10 @@ function bakeRoku(){try{
   // the Roku's share of the look preset (poc/index.html LOOKS): which solo species, how big, how many fish, camera, vignette
   const RL={reef:{solo:null,soloScale:1.15,vignette:true,panSpeed:1,column:false,depth:0,
       pop:{near:{school:[9,12],cloud:[5,7],solo:5,soloSz:[.82,1.15]},mid:{school:[8,11],cloud:[0,0],solo:5,soloSz:[.82,1.15]}}},
-    clear:{solo:['queenangel','idol','bluetang','yellowtang','butterfly'],soloScale:1.7,vignette:false,panSpeed:.4,column:true,depth:.17,caustics:false,
+    clear:{solo:['queenangel','idol','bluetang','yellowtang','butterfly'],soloScale:1.7,vignette:false,panSpeed:.4,column:true,depth:.17,caustics:false,turn:'squash',swimAmp:1.15,fishShadows:true,
       pop:{near:{school:[6,8],cloud:[4,6],solo:4,soloSz:[1.15,1.4]},mid:{school:[5,7],cloud:[0,0],solo:2,soloSz:[1,1.2]}}}}[LOOK.name];
   meta.look=Object.assign({name:LOOK.name},RL);
+  window.RK_FISH={turn:RL.turn||'spine',swimAmp:RL.swimAmp||.8};
   const species=[...new Set([...(RL.solo||Object.keys(SOLO_W)),'gramma','clown','anthias','chromis','shark'])].filter(k=>!['grouper','trigger','parrot','lion'].includes(k));
   for(const sp of species){const ph=(PHOTO[sp]||[]).filter(k=>IMG[k]);if(!ph.length)continue;meta.fish[sp]=rkFishSheet(sp,ph[0],RL.solo&&RL.solo.includes(sp)?RL.soloScale:1.15);}
   meta.solo=Object.fromEntries(Object.entries(SOLO_W).filter(([k])=>meta.fish[k]&&(!RL.solo||RL.solo.includes(k))));

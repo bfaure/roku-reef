@@ -103,11 +103,13 @@ const BANDS=[
 // back is ?look=reef (the Roku bake takes the same parameter: LOOK=reef python3 tools/bake_roku.py).
 const LOOKS={
   reef:{name:'reef',water:['#3aaad6','#1b8cc2','#0e679a','#08436c','#042a44'],topMin:.32,coral:{scale:1,crestGap:1,faceGap:1,clumpDiv:1},
-    coralTint:['#c4e2e6',.45],coralSat:[.72,.88],coralRim:.55,topLight:0,sand:null,fgSharp:null,sandLift:0,rockShade:.6,structs:null,pop:null},
+    coralTint:['#c4e2e6',.45],coralSat:[.72,.88],coralRim:.55,topLight:0,fishGrade:{sat:.78,top:.10,topCol:'235,250,255',bot:.42,blue:.09,rim:.4},sand:null,fgSharp:null,sandLift:0,rockShade:.6,structs:null,pop:null},
   clear:{name:'clear',water:['#6fd0ee','#45b6e0','#2794c6','#176fa2','#0d5683'],topMin:.42,coral:{scale:1.3,crestGap:1.45,faceGap:1.35,clumpDiv:1.2},
     coralTint:['#e2f0f0',.25],coralSat:[.9,1.02],coralRim:.3,
     // sunlight from above: tops of corals and of the rock ridge lit warmer & brighter (Aquatic Life's look)
     topLight:.32,
+    // fish photos vivid like an aquarium: near-full saturation, much less belly darkening & blue wash, light on top
+    fishGrade:{sat:.97,top:.2,topCol:'255,250,236',bot:.2,blue:.03,rim:.18},
     // sand: twice the texture resolution and finer grain, paler (part-desaturated), with patches of coral gravel; the blue
     // haze where sand meets water reduced. fgSharp: the foreground bank in focus, less blue, less darkened
     sand:{res:1024,scale:[.5,.23],desat:.45,rubble:.75,gravel:[.27,.14],haze:.3,fgPebble:[.33,.21]},fgSharp:{blur:.5,tint:.35,mult:'#dde6e8',dark:.22,desat:.35,lift:.18},
@@ -1300,9 +1302,9 @@ if(FXI.jelly_gold&&!FXI.jelly_gold.graded){const im=FXI.jelly_gold,c=mk(im.width
 for(const k in FXI){if(k.startsWith('jelly')||FXI[k].graded)continue;const im=FXI[k],c=mk(im.width,im.height),x=c.getContext('2d');x.drawImage(im,0,0);x.globalCompositeOperation='source-atop';
     const g=x.createLinearGradient(0,0,0,im.height);g.addColorStop(0,'rgba(220,245,255,.14)');g.addColorStop(1,'rgba(0,15,35,.38)');x.fillStyle=g;x.fillRect(0,0,im.width,im.height);x.fillStyle='rgba(30,120,160,.08)';x.fillRect(0,0,im.width,im.height);c.graded=true;FXI[k]=c;}
 for(const k in IMG){const im=IMG[k];if(im.graded)continue;const c=mk(im.width,im.height),x=c.getContext('2d');
-    x.filter='saturate(.78) contrast(1.04) brightness(.97)';x.drawImage(im,0,0);x.filter='none';x.globalCompositeOperation='source-atop';
-    const g=x.createLinearGradient(0,0,0,im.height);g.addColorStop(0,'rgba(235,250,255,.10)');g.addColorStop(.35,'rgba(200,235,250,0)');g.addColorStop(.7,'rgba(0,30,55,.12)');g.addColorStop(1,'rgba(0,15,35,.42)');
-    x.fillStyle=g;x.fillRect(0,0,im.width,im.height);x.fillStyle='rgba(30,120,160,.09)';x.fillRect(0,0,im.width,im.height);{const r=Math.max(2,Math.min(im.width,im.height)*.03),E=mk(c.width,c.height),ex=E.getContext('2d');ex.fillStyle='#3a90b5';ex.fillRect(0,0,E.width,E.height);ex.globalCompositeOperation='destination-out';ex.filter=`blur(${r}px)`;ex.drawImage(c,0,0);x.globalCompositeOperation='source-atop';x.globalAlpha=.4;x.drawImage(E,0,0);x.globalAlpha=1;}
+    const FG=LOOK.fishGrade;x.filter=`saturate(${FG.sat}) contrast(1.05) brightness(.98)`;x.drawImage(im,0,0);x.filter='none';x.globalCompositeOperation='source-atop';
+    const g=x.createLinearGradient(0,0,0,im.height);g.addColorStop(0,`rgba(${FG.topCol},${FG.top})`);g.addColorStop(.35,`rgba(${FG.topCol==='235,250,255'?'200,235,250':FG.topCol},0)`);g.addColorStop(.7,`rgba(0,30,55,${FG.bot*.29})`);g.addColorStop(1,`rgba(0,15,35,${FG.bot})`);
+    x.fillStyle=g;x.fillRect(0,0,im.width,im.height);x.fillStyle=`rgba(30,120,160,${FG.blue})`;x.fillRect(0,0,im.width,im.height);{const r=Math.max(2,Math.min(im.width,im.height)*.03),E=mk(c.width,c.height),ex=E.getContext('2d');ex.fillStyle='#3a90b5';ex.fillRect(0,0,E.width,E.height);ex.globalCompositeOperation='destination-out';ex.filter=`blur(${r}px)`;ex.drawImage(c,0,0);x.globalCompositeOperation='source-atop';x.globalAlpha=LOOK.fishGrade.rim;x.drawImage(E,0,0);x.globalAlpha=1;}
     c.graded=true;IMG[k]=c;
     const d=mk(im.width,im.height),dx=d.getContext('2d');dx.drawImage(c,0,0);dx.globalCompositeOperation='source-atop';dx.fillStyle='rgb(4,16,26)';dx.fillRect(0,0,im.width,im.height);IMG_DK[k]=d;
     const mir=src=>{const q=mk(src.width,src.height),qx=q.getContext('2d');qx.translate(src.width,0);qx.scale(-1,1);qx.drawImage(src,0,0);return q;};IMG_M[k]=mir(c);IMG_DKM[k]=mir(d);
