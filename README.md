@@ -29,6 +29,8 @@ The TV build uses the **clear** look shown above: open water, a crisp reef, and 
 
 ---
 
+**Also in this repo:** [`clownfish/`](clownfish/README.md), a second screensaver in progress: a close-up of clownfish weaving through a bubble-tip anemone.
+
 ## Run the prototype (Mac / any desktop browser)
 
 **Quickest:** open `poc/index.html` in Chrome.
