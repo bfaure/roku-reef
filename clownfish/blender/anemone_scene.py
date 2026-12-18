@@ -14,6 +14,9 @@ def arg(name, default, cast=str):
     return cast(argv[argv.index(name) + 1]) if name in argv else default
 OUT = arg('--out', '/tmp/anemone.png'); RES = arg('--res', .5, float); SAMPLES = arg('--samples', 128, int)
 SEED = arg('--seed', 1, int); FRAME = arg('--frame', 0, int); SAVE = arg('--save', '')
+DIST = arg('--dist', 18.0, float)          # camera distance to the focus point (18: ~14 bulbs across the frame)
+FISH = arg('--fish', '')                  # path to a clownfish cut-out: placed in the bed at true scale, for scale
+FISH_L = arg('--fish-len', 3.4, float)    # its length in bulb-diameter units (real: ~3-5 bulbs; the classic photo ~2)
 rnd = random.Random(SEED)
 
 # ---------------------------------------------------------------- clean scene
@@ -145,13 +148,13 @@ meshes = {}
 placed = []
 cx, cy = 0.0, 4.0
 attempts = 0
-while len(placed) < 420 and attempts < 20000:
+while len(placed) < 1400 and attempts < 60000:
     attempts += 1
-    x = rnd.uniform(-9, 9); y = rnd.uniform(-2.5, 11)
-    d = math.hypot((x - cx) / 1.2, y - cy)
-    if d > 9.5: continue
+    x = rnd.uniform(-17, 17); y = rnd.uniform(-7, 18)
+    d = math.hypot((x - cx) / 1.4, y - cy)
+    if d > 14: continue
     if any((x - px) ** 2 + (y - py) ** 2 < .95 ** 2 for px, py, _ in placed): continue
-    z = 1.2 * math.cos(min(d / 9.5, 1) * math.pi / 2) ** 1.5  # domed oral disc
+    z = 1.6 * math.cos(min(d / 14, 1) * math.pi / 2) ** 1.5  # domed oral disc
     placed.append((x, y, z))
 for idx, (x, y, z) in enumerate(placed):
     vi = rnd.randrange(len(variants)); L, rs, rb = variants[vi]
@@ -166,21 +169,34 @@ for idx, (x, y, z) in enumerate(placed):
 
 # the oral disc / column under the tentacles (only glimpsed in the deep gaps)
 bpy.ops.mesh.primitive_uv_sphere_add(radius=1, location=(cx, cy, -1.2), segments=64, ring_count=32)
-disc = bpy.context.active_object; disc.scale = (12, 10.5, 2.4)
+disc = bpy.context.active_object; disc.scale = (21, 15.5, 2.8)
 dm = bpy.data.materials.new('disc'); dm.use_nodes = True
 db = dm.node_tree.nodes['Principled BSDF']; db.inputs['Base Color'].default_value = (.02, .035, .012, 1); db.inputs['Roughness'].default_value = .6
 disc.data.materials.append(dm)
 
+# ---------------------------------------------------------------- scale reference: a clownfish photo in the bed
+if FISH:
+    img = bpy.data.images.load(os.path.abspath(FISH))
+    fm = bpy.data.materials.new('fish'); fm.use_nodes = True; fn = fm.node_tree.nodes; fl = fm.node_tree.links
+    fb = fn['Principled BSDF']; tex = fn.new('ShaderNodeTexImage'); tex.image = img
+    fl.new(tex.outputs['Color'], fb.inputs['Base Color']); fl.new(tex.outputs['Alpha'], fb.inputs['Alpha'])
+    fb.inputs['Roughness'].default_value = .5
+    bpy.ops.mesh.primitive_plane_add(size=1, location=(-1.2, 2.2, 3.1))
+    fish = bpy.context.active_object; fish.data.materials.append(fm)
+    L = FISH_L * 1.06; fish.scale = (L, L * img.size[1] / img.size[0], 1)
+    fish.rotation_euler = (math.radians(90) - math.radians(22), 0, 0)   # facing the camera's side, tilted to its view
+
 # ---------------------------------------------------------------- camera, light, world
 cam_data = bpy.data.cameras.new('cam'); cam = bpy.data.objects.new('cam', cam_data); scene.collection.objects.link(cam)
 scene.camera = cam
-cam.location = (0, -5.5, 8.5)
-target = Vector((0, 3.0, 1.4))
+target = Vector((0, 3.0, 1.8))
+_dir = Vector((0, -5.5 - 3.0, 8.5 - 1.4)).normalized()
+cam.location = target + _dir * DIST
 cam.rotation_euler = (target - cam.location).to_track_quat('-Z', 'Y').to_euler()
 cam_data.lens = 50
 cam_data.dof.use_dof = True
-cam_data.dof.focus_distance = (target - cam.location).length - 1.5
-cam_data.dof.aperture_fstop = 2.2
+cam_data.dof.focus_distance = (target - cam.location).length - 1.0
+cam_data.dof.aperture_fstop = 3.2
 
 world = bpy.data.worlds.new('water'); scene.world = world; world.use_nodes = True
 bg = world.node_tree.nodes['Background']; bg.inputs['Color'].default_value = (.004, .022, .018, 1); bg.inputs['Strength'].default_value = 1.0
@@ -191,8 +207,8 @@ def area(name, loc, rot, size, energy, color):
     return ob
 # sunlight from above through the water (soft, slightly cyan), a back light behind the bed (light through the bulbs),
 # and a weak fill from the camera side
-area('sun', (3, 1, 14), (0, 0, 0), 7, 2600, (.85, 1.0, .88))
-area('back', (0, 17, 6), (math.radians(-72), 0, 0), 10, 3200, (.8, 1.0, .7))
+area('sun', (4, 2, 20), (0, 0, 0), 12, 7000, (.85, 1.0, .88))
+area('back', (0, 26, 8), (math.radians(-72), 0, 0), 16, 8000, (.8, 1.0, .7))
 area('fill', (-4, -10, 6), (math.radians(60), 0, math.radians(-20)), 8, 220, (.7, .9, 1.0))
 
 # ---------------------------------------------------------------- render
