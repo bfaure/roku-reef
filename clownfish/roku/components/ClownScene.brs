@@ -1,0 +1,295 @@
+' ============================================================================================
+' Clownfish: a close-up of clownfish weaving through a bubble-tip anemone (SceneGraph).
+' Everything is pre-rendered (Blender: clownfish/blender/) into images described by images/meta.json:
+'   bg       an opaque full-screen backdrop (the deep, out-of-focus part of the anemone)
+'   layers   back -> front, each a list of tentacle sprites; every sprite sways about its base, every tick
+'   fish     nH headings x nF swim frames, packed into sheets; a fish is drawn as four clipped windows onto them
+'            (the two nearest headings x the two nearest swim frames, cross-faded), so turning and swimming are
+'            continuous at 30 Hz with no frame stepping
+' A fish has a depth z (0 .. layer count): it is drawn inside the layer group floor(z), after that layer's tentacles,
+' so the layers in front of it hide it. It moves between groups as it swims nearer or further.
+' With meta.bench, the scene runs a benchmark first: backdrop only, then one layer at a time, then the fish, printing
+' the frame rate and worst frame for each step (debug console: telnet <tv> 8085).
+' ============================================================================================
+sub init()
+  m.meta = ParseJson(ReadAsciiFile("pkg:/images/meta.json"))
+  m.W = 1920 : m.H = 1080 : m.TAU = 6.2831853
+  m.top.backgroundURI = ""
+  m.top.backgroundColor = "0x020A05FF"
+  m.world = m.top.findNode("world")
+  m.bg = m.world.createChild("Poster")
+  m.bg.uri = img(m.meta.bg) : m.bg.width = m.W : m.bg.height = m.H
+  ' tentacle layers
+  m.layers = []
+  for each L in m.meta.layers
+    g = m.world.createChild("Group")
+    items = []
+    for each it in L.items
+      p = g.createChild("Poster")
+      p.uri = img(it.uri) : p.width = it.w : p.height = it.h
+      p.translation = [it.x - it.px, it.y - it.py]
+      p.scaleRotateCenter = [it.px, it.py]
+      p.rotation = it.a0
+      items.Push({p: p, x: it.x, y: it.y, a0: it.a0, amp: it.amp, ph: it.ph, rot: it.a0, bend: 0.0})
+    end for
+    m.layers.Push({g: g, items: items})
+  end for
+  m.front = m.world.createChild("Group")   ' fish in front of every layer
+  ' fish sheets: kept resident by invisible holders, so switching a window between sheets never waits on a load
+  m.fm = m.meta.fish
+  m.sheetUri = []
+  for each sh in m.fm.sheets
+    m.sheetUri.Push(img(sh.uri))
+    hold = m.world.createChild("Poster") : hold.uri = img(sh.uri) : hold.width = 4 : hold.height = 4 : hold.opacity = 0.0
+  end for
+  m.fish = []
+  for i = 0 to m.meta.nFish - 1
+    m.fish.Push(newFish(i))
+  end for
+  ' stats & benchmark
+  m.T = 0.0 : m.ticks = 0 : m.workMs = 0 : m.statT = 0.0 : m.hMax = 0 : m.hN = 0
+  m.bench = -1
+  if m.meta.DoesExist("bench") then
+    if m.meta.bench then m.bench = 0
+  end if
+  m.benchT = 0.0
+  if m.bench >= 0 then applyBench()
+  m.clock = CreateObject("roTimespan")
+  m.work = CreateObject("roTimespan")
+  m.timer = m.top.createChild("Timer")
+  m.timer.duration = 0.033
+  m.timer.repeat = true
+  m.timer.observeField("fire", "onTick")
+  m.timer.control = "start"
+  m.top.setFocus(true)
+  print "clown: started, layers "; m.layers.Count(); ", tentacles "; countItems(); ", fish "; m.fish.Count(); ", sheets "; m.sheetUri.Count()
+end sub
+
+function onKeyEvent(key as string, press as boolean) as boolean
+  if not press then return false
+  if key = "back" then
+    m.top.close = true
+    return true
+  end if
+  return false
+end function
+
+function img(name as string) as string
+  return "pkg:/images/" + name
+end function
+
+function rr(a as float, b as float) as float
+  return a + (b - a) * Rnd(0)
+end function
+
+' BrightScript has only Atn(x); result in (-pi, pi]
+function atan2(y as float, x as float) as float
+  if x > 0 then return Atn(y / x)
+  if x < 0 then
+    if y >= 0 then return Atn(y / x) + 3.14159265
+    return Atn(y / x) - 3.14159265
+  end if
+  if y > 0 then return 1.5707963
+  if y < 0 then return -1.5707963
+  return 0.0
+end function
+
+function cl(v as float, a as float, b as float) as float
+  if v < a then return a
+  if v > b then return b
+  return v
+end function
+
+function countItems() as integer
+  n = 0
+  for each l in m.layers
+    n = n + l.items.Count()
+  end for
+  return n
+end function
+
+' ---------------------------------------------------------------------------- benchmark steps
+' 0 backdrop only, 1..K the first k layers, K+1 everything plus the fish; then it stays on the full scene
+sub applyBench()
+  K = m.layers.Count()
+  for k = 0 to K - 1
+    m.layers[k].g.visible = (m.bench >= k + 1)
+  end for
+  for each f in m.fish
+    f.g.visible = (m.bench >= K + 1)
+  end for
+  print "clown: BENCH step "; m.bench; " (layers "; cl(m.bench, 0, K); ", fish "; (m.bench >= K + 1); ")"
+end sub
+
+' ---------------------------------------------------------------------------- fish
+function newFish(i as integer) as object
+  f = {i: i, x: rr(300, 1620), y: rr(250, 830), z: rr(1.5, m.layers.Count() - 0.3), h: rr(0, m.TAU), v: 0.0, ph: rr(0, m.TAU)}
+  f.tx = f.x : f.ty = f.y : f.tz = f.z : f.timer = 0.0 : f.hover = 0.0 : f.pitch = 0.0 : f.li = -2 : f.tint = -1
+  f.g = m.world.createChild("Group")
+  f.wins = []
+  for k = 0 to 3
+    w = f.g.createChild("Group") : p = w.createChild("Poster")
+    f.wins.Push({w: w, p: p, sheet: -1, cell: -1, cw: -1, ch: -1})
+  end for
+  pickTarget(f)
+  return f
+end function
+
+sub pickTarget(f as object)
+  K = m.layers.Count()
+  f.tx = cl(f.x + rr(-700, 700), 160, 1760)
+  f.ty = cl(f.y + rr(-300, 300), 180, 900)
+  r = Rnd(0)
+  if r < 0.15 then
+    f.tz = rr(0.6, 1.4)
+  else if r < 0.4 then
+    f.tz = rr(K - 0.2, K + 0.4)
+  else
+    f.tz = rr(1.6, K - 0.3)
+  end if
+  f.timer = rr(3, 9)
+  f.hover = 0.0
+  if Rnd(0) < 0.35 then f.hover = rr(1.5, 4)
+end sub
+
+' heading h: 0 = facing right, pi/2 = facing the camera, pi = facing left, 3pi/2 = facing away (the sheet's order)
+sub updFish(f as object, dt as float)
+  f.timer = f.timer - dt
+  if f.hover > 0 then f.hover = f.hover - dt
+  dx = f.tx - f.x : dy = f.ty - f.y : dz = (f.tz - f.z) * 260
+  d = Sqr(dx * dx + dz * dz)
+  if f.timer < 0 or (d < 40 and Abs(dy) < 40) then pickTarget(f)
+  want = 0.0
+  if f.hover <= 0 then want = cl(d / 200, 0, 1) * 130
+  ' steer the heading toward the target (in the horizontal plane: screen x and depth), at a limited turn rate
+  if d > 20 and f.hover <= 0 then
+    th = atan2(dz, dx)
+    e = th - f.h
+    if e > 3.14159 then e = e - m.TAU
+    if e < -3.14159 then e = e + m.TAU
+    f.h = f.h + cl(e, -2.6 * dt, 2.6 * dt)
+    if f.h < 0 then f.h = f.h + m.TAU
+    if f.h >= m.TAU then f.h = f.h - m.TAU
+  end if
+  f.v = f.v + (want - f.v) * cl(dt * 1.5, 0, 1)
+  f.x = f.x + Cos(f.h) * f.v * dt
+  f.z = cl(f.z + Sin(f.h) * f.v * dt / 260, 0.3, m.layers.Count() + 0.5)
+  vy = cl(dy * 0.6, -60, 60)
+  if f.hover > 0 then vy = vy + Sin(m.T * 3.1 + f.i) * 12
+  f.y = f.y + vy * dt
+  f.pitch = f.pitch + (cl(-vy / 400, -0.25, 0.25) * Cos(f.h) - f.pitch) * cl(dt * 3, 0, 1)
+  ef = cl(f.v / 120, 0, 1)
+  f.ph = f.ph + m.TAU * m.fm.beat * (0.45 + 0.75 * ef) * dt
+  if f.ph >= m.TAU then f.ph = f.ph - m.TAU
+end sub
+
+sub setWin(win as object, cell as integer, op as float)
+  c = m.fm.cells[cell]   ' [sheet, x, y, w, h, ax, ay]
+  if win.cell <> cell then
+    if win.sheet <> c[0] then
+      win.sheet = c[0] : sh = m.fm.sheets[c[0]]
+      win.p.uri = m.sheetUri[c[0]] : win.p.width = sh.w : win.p.height = sh.h
+    end if
+    win.p.translation = [-c[1], -c[2]]
+    if c[3] <> win.cw or c[4] <> win.ch then
+      win.cw = c[3] : win.ch = c[4] : win.w.clippingRect = [0, 0, c[3], c[4]]
+    end if
+    win.w.translation = [-c[5], -c[6]]
+    win.cell = cell
+  end if
+  win.p.opacity = op
+end sub
+
+sub drawFish(f as object)
+  K = m.layers.Count()
+  ' which group: inside layer floor(z) (after its tentacles) or in front of everything
+  li = Int(f.z) : if li > K - 1 then li = K
+  if li <> f.li then
+    par = f.g.getParent()
+    if par <> invalid then par.removeChild(f.g)
+    if li >= K then
+      m.front.appendChild(f.g)
+    else
+      m.layers[li].g.appendChild(f.g)
+    end if
+    f.li = li
+  end if
+  nH = m.fm.nH : nF = m.fm.nF
+  hf = f.h / m.TAU * nH : h0 = Int(hf) : a = hf - h0 : h0 = h0 mod nH : h1 = (h0 + 1) mod nH
+  ff = f.ph / m.TAU * nF : f0 = Int(ff) : b = ff - f0 : f0 = f0 mod nF : f1 = (f0 + 1) mod nF
+  ' four views stacked: the "over" opacities that give weights (1-a)(1-b), a(1-b), (1-a)b, ab on opaque pixels
+  w0 = (1 - a) * (1 - b) : w1 = a * (1 - b) : w2 = (1 - a) * b : w3 = a * b
+  s1 = w0 + w1 : s2 = s1 + w2
+  o1 = 0.0 : if s1 > 0.0001 then o1 = w1 / s1
+  o2 = 0.0 : if s2 > 0.0001 then o2 = w2 / s2
+  setWin(f.wins[0], h0 * nF + f0, 1.0)
+  setWin(f.wins[1], h1 * nF + f0, o1)
+  setWin(f.wins[2], h0 * nF + f1, o2)
+  setWin(f.wins[3], h1 * nF + f1, w3)
+  ' nearer fish are larger and clearer; further ones smaller and greener
+  zk = 0.62 + 0.38 * cl(f.z / K, 0, 1.1)
+  s = zk * m.fm.scale
+  f.g.scale = [s, s]
+  f.g.rotation = f.pitch
+  f.g.translation = [f.x, f.y]
+  t = Int(cl(f.z / K, 0, 1) * 3.99)
+  tints = ["0x8FB09AFF", "0xB4CCBBFF", "0xD8E6DCFF", "0xFFFFFFFF"]
+  if t <> f.tint then
+    f.tint = t
+    for each w in f.wins
+      w.p.blendColor = tints[t]
+    end for
+  end if
+end sub
+
+' ---------------------------------------------------------------------------- tick
+sub onTick()
+  rawMs = m.clock.TotalMilliseconds()
+  dt = rawMs / 1000.0
+  m.clock.Mark()
+  if rawMs > m.hMax then m.hMax = rawMs
+  if rawMs > 45 then m.hN = m.hN + 1
+  if rawMs > 70 and m.T > 3 then print "clown: HITCH "; rawMs; " ms"
+  if dt > 0.1 then dt = 0.1
+  m.work.Mark()
+  m.T = m.T + dt
+  T = m.T
+  ' sway: a surge wave travelling across the bed, plus a little of each tentacle's own motion
+  w1 = T * m.TAU / 6.5 : w2 = T * m.TAU / 2.9
+  for each l in m.layers
+    if l.g.visible then
+      for each it in l.items
+        r = it.a0 + it.amp * (Sin(w1 - it.x * 0.0021 - it.y * 0.0008) * 0.8 + Sin(w2 + it.x * 0.004) * 0.2) + 0.015 * Sin(T * 1.3 + it.ph)
+        if Abs(r - it.rot) > 0.0004 then
+          it.rot = r : it.p.rotation = r
+        end if
+      end for
+    end if
+  end for
+  for each f in m.fish
+    updFish(f, dt)
+    if f.g.visible then drawFish(f)
+  end for
+  m.workMs = m.workMs + m.work.TotalMilliseconds()
+  m.ticks = m.ticks + 1
+  m.statT = m.statT + dt
+  if m.bench >= 0 then
+    m.benchT = m.benchT + dt
+    if m.benchT > 15 then
+      printStats()
+      m.benchT = 0.0
+      if m.bench <= m.layers.Count() then
+        m.bench = m.bench + 1 : applyBench()
+      else
+        m.bench = -1 : print "clown: BENCH done"
+      end if
+    end if
+  else if m.statT > 5 then
+    printStats()
+  end if
+end sub
+
+sub printStats()
+  print "clown: " + Str(Int(m.ticks / m.statT * 10) / 10) + " ticks/s, sim " + Str(Int(m.workMs / m.ticks * 10) / 10) + " ms/tick, worst" + Str(m.hMax) + " ms, long ticks" + Str(m.hN)
+  m.ticks = 0 : m.workMs = 0 : m.statT = 0.0 : m.hMax = 0 : m.hN = 0
+end sub
