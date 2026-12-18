@@ -52,6 +52,14 @@ sub init()
     if m.meta.bench then m.bench = 0
   end if
   m.benchT = 0.0
+  ' results panel (the debug console doesn't reliably carry the app's own output, so the benchmark shows its numbers
+  ' on screen too, for a screenshot)
+  m.benchLines = []
+  m.panel = m.top.createChild("Rectangle") : m.panel.color = "0x000000C0" : m.panel.translation = [30, 30]
+  m.panel.width = 1100 : m.panel.height = 60 : m.panel.visible = (m.bench >= 0)
+  m.label = m.panel.createChild("Label") : m.label.translation = [16, 10] : m.label.width = 1070
+  m.label.wrap = true : m.label.color = "0xFFFFFFFF" : m.label.font = "font:SmallSystemFont"
+  m.label.text = "benchmark starting"
   if m.bench >= 0 then applyBench()
   m.clock = CreateObject("roTimespan")
   m.work = CreateObject("roTimespan")
@@ -97,6 +105,14 @@ function cl(v as float, a as float, b as float) as float
   if v < a then return a
   if v > b then return b
   return v
+end function
+
+function countVisible() as integer
+  n = 0
+  for each l in m.layers
+    if l.g.visible then n = n + l.items.Count()
+  end for
+  return n
 end function
 
 function countItems() as integer
@@ -299,6 +315,16 @@ sub onTick()
 end sub
 
 sub printStats()
-  print "clown: STATS " + Str(Int(m.ticks / m.statT * 10) / 10) + " ticks/s, sim " + Str(Int(m.workMs / m.ticks * 10) / 10) + " ms/tick, worst" + Str(m.hMax) + " ms, long ticks" + Str(m.hN)
+  msg = Str(Int(m.ticks / m.statT * 10) / 10) + " ticks/s, sim " + Str(Int(m.workMs / m.ticks * 10) / 10) + " ms/tick, worst" + Str(m.hMax) + " ms, long ticks" + Str(m.hN)
+  print "clown: STATS " + msg
+  if m.bench >= 0 and m.panel <> invalid then
+    K = m.layers.Count()
+    what = "backdrop only"
+    if m.bench >= 1 and m.bench <= K then what = "+ layer " + Str(m.bench).Trim() + " (" + Str(countVisible()).Trim() + " tentacles)"
+    if m.bench > K then what = "+ 4 fish"
+    m.benchLines.Push("step " + Str(m.bench).Trim() + " " + what + ": " + msg)
+    m.label.text = m.benchLines.Join(Chr(10))
+    m.panel.height = 30 + 36 * m.benchLines.Count()
+  end if
   m.ticks = 0 : m.workMs = 0 : m.statT = 0.0 : m.hMax = 0 : m.hN = 0
 end sub

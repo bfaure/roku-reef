@@ -6,7 +6,7 @@
 # gently domed oral disc. The material is translucent tissue (subsurface scattering) with a wet coat, fine lengthwise
 # ribs and a colour that runs from olive-brown at the base to glowing yellow-green at the bulb. Lit from above and
 # from behind (light through the bulbs gives the glowing rims), with a real lens blur.
-import bpy, bmesh, math, random, sys, os
+import bpy, bmesh, math, random, sys, os, json
 from mathutils import Vector, Matrix
 
 argv = sys.argv[sys.argv.index('--') + 1:] if '--' in sys.argv else []
@@ -17,6 +17,8 @@ SEED = arg('--seed', 1, int); FRAME = arg('--frame', 0, int); SAVE = arg('--save
 DIST = arg('--dist', 18.0, float)          # camera distance to the focus point (18: ~14 bulbs across the frame)
 FISH = arg('--fish', '')                  # path to a clownfish cut-out: placed in the bed at true scale, for scale
 FISH_L = arg('--fish-len', 3.4, float)    # its length in bulb-diameter units (real: ~3-5 bulbs; the classic photo ~2)
+SPRITES = arg('--sprites', '')            # directory: render single tentacles on transparent film instead of the bed
+NSPR = arg('--count', 24, int); SPR_RES = arg('--sprite-res', '360x560')
 rnd = random.Random(SEED)
 
 # ---------------------------------------------------------------- clean scene
@@ -186,39 +188,40 @@ mat = tissue_material()
 # Units: metres-like, tentacles ~2.5 long, bulbs ~1 across. Bases on a domed disc; tentacles lean outward from the
 # centre and a little toward the camera (which is at -Y).
 col = bpy.data.collections.new('tentacles'); scene.collection.children.link(col)
-variants = []
-for k in range(18):
-    L = rnd.uniform(1.5, 2.9); rs = rnd.uniform(.15, .2); rb = rnd.uniform(.44, .58)
-    variants.append((L, rs, rb))
-meshes = {}
-placed = []
-cx, cy = 0.0, 4.0
-attempts = 0
-while len(placed) < 3400 and attempts < 160000:
-    attempts += 1
-    x = rnd.uniform(-22, 22); y = rnd.uniform(-7, 18)
-    d = math.hypot((x - cx) / 1.7, y - cy)
-    if d > 14: continue
-    if any((x - px) ** 2 + (y - py) ** 2 < .74 ** 2 for px, py, _ in placed): continue
-    z = 1.6 * math.cos(min(d / 14, 1) * math.pi / 2) ** 1.5  # domed oral disc
-    placed.append((x, y, z))
-for idx, (x, y, z) in enumerate(placed):
-    vi = rnd.randrange(len(variants)); L, rs, rb = variants[vi]
-    out_dir = math.atan2(y - cy, x - cx)
-    lean = rnd.uniform(.08, .32); ld = out_dir + rnd.uniform(-.8, .8)
-    key = (vi, round(lean, 2), round(ld % math.tau, 1))
-    me = make_tentacle(f't{idx}', L * rnd.uniform(.85, 1.15), rs, rb * rnd.uniform(.92, 1.08), lean, ld, random.Random(rnd.random()))
-    me.materials.append(mat)
-    ob = bpy.data.objects.new(f't{idx}', me); col.objects.link(ob)
-    ob.location = (x, y, z)
-    ob.rotation_euler = (rnd.uniform(-.06, .06) - .1, rnd.uniform(-.06, .06), rnd.uniform(0, math.tau))
+if not SPRITES:
+    variants = []
+    for k in range(18):
+        L = rnd.uniform(1.5, 2.9); rs = rnd.uniform(.15, .2); rb = rnd.uniform(.44, .58)
+        variants.append((L, rs, rb))
+    meshes = {}
+    placed = []
+    cx, cy = 0.0, 4.0
+    attempts = 0
+    while len(placed) < 3400 and attempts < 160000:
+        attempts += 1
+        x = rnd.uniform(-22, 22); y = rnd.uniform(-7, 18)
+        d = math.hypot((x - cx) / 1.7, y - cy)
+        if d > 14: continue
+        if any((x - px) ** 2 + (y - py) ** 2 < .74 ** 2 for px, py, _ in placed): continue
+        z = 1.6 * math.cos(min(d / 14, 1) * math.pi / 2) ** 1.5  # domed oral disc
+        placed.append((x, y, z))
+    for idx, (x, y, z) in enumerate(placed):
+        vi = rnd.randrange(len(variants)); L, rs, rb = variants[vi]
+        out_dir = math.atan2(y - cy, x - cx)
+        lean = rnd.uniform(.08, .32); ld = out_dir + rnd.uniform(-.8, .8)
+        key = (vi, round(lean, 2), round(ld % math.tau, 1))
+        me = make_tentacle(f't{idx}', L * rnd.uniform(.85, 1.15), rs, rb * rnd.uniform(.92, 1.08), lean, ld, random.Random(rnd.random()))
+        me.materials.append(mat)
+        ob = bpy.data.objects.new(f't{idx}', me); col.objects.link(ob)
+        ob.location = (x, y, z)
+        ob.rotation_euler = (rnd.uniform(-.06, .06) - .1, rnd.uniform(-.06, .06), rnd.uniform(0, math.tau))
 
-# the oral disc / column under the tentacles (only glimpsed in the deep gaps)
-bpy.ops.mesh.primitive_uv_sphere_add(radius=1, location=(cx, cy, -1.2), segments=64, ring_count=32)
-disc = bpy.context.active_object; disc.scale = (26, 15.5, 2.8)
-dm = bpy.data.materials.new('disc'); dm.use_nodes = True
-db = dm.node_tree.nodes['Principled BSDF']; db.inputs['Base Color'].default_value = (.004, .01, .003, 1); db.inputs['Roughness'].default_value = .6
-disc.data.materials.append(dm)
+    # the oral disc / column under the tentacles (only glimpsed in the deep gaps)
+    bpy.ops.mesh.primitive_uv_sphere_add(radius=1, location=(cx, cy, -1.2), segments=64, ring_count=32)
+    disc = bpy.context.active_object; disc.scale = (26, 15.5, 2.8)
+    dm = bpy.data.materials.new('disc'); dm.use_nodes = True
+    db = dm.node_tree.nodes['Principled BSDF']; db.inputs['Base Color'].default_value = (.004, .01, .003, 1); db.inputs['Roughness'].default_value = .6
+    disc.data.materials.append(dm)
 
 # ---------------------------------------------------------------- scale reference: a clownfish photo in the bed
 if FISH:
@@ -272,8 +275,39 @@ scene.cycles.max_bounces = 8; scene.cycles.transmission_bounces = 8
 scene.render.resolution_x = 1920; scene.render.resolution_y = 1080; scene.render.resolution_percentage = int(RES * 100)
 scene.view_settings.view_transform = 'AgX'; scene.view_settings.look = 'AgX - Punchy'
 scene.render.image_settings.file_format = 'PNG'
-scene.render.filepath = OUT
-scene.frame_set(FRAME)
-if SAVE: bpy.ops.wm.save_as_mainfile(filepath=SAVE)
-bpy.ops.render.render(write_still=True)
-print('wrote', OUT)
+if SPRITES:
+    # single tentacles for the TV's sway layers: same material, lights and viewing angle as the bed, transparent film,
+    # orthographic, each framed on its own; sprites.json records where its base (the sway pivot) and bulb are
+    from bpy_extras.object_utils import world_to_camera_view
+    os.makedirs(SPRITES, exist_ok=True)
+    scene.render.film_transparent = True; scene.render.image_settings.color_mode = 'RGBA'
+    cam_data.dof.use_dof = False; cam_data.type = 'ORTHO'
+    sw, sh = [int(v) for v in SPR_RES.split('x')]
+    scene.render.resolution_x, scene.render.resolution_y, scene.render.resolution_percentage = sw, sh, 100
+    el = math.atan2(8.5 - 1.4, 5.5 + 3.0)
+    info = []
+    for i in range(NSPR):
+        r2 = random.Random(SEED * 1000 + i)
+        L = r2.uniform(1.5, 2.6); rs = r2.uniform(.15, .2); rb = r2.uniform(.44, .58)
+        me = make_tentacle(f's{i}', L, rs, rb, r2.uniform(.04, .2), r2.uniform(0, math.tau), random.Random(r2.random()))
+        me.materials.append(mat)
+        ob = bpy.data.objects.new(f's{i}', me); col.objects.link(ob); ob.location = (0, 3, 0)
+        ctr = Vector((0, 3, L * .62))
+        cam.location = ctr + Vector((0, -math.cos(el), math.sin(el))) * 30
+        cam.rotation_euler = (ctr - cam.location).to_track_quat('-Z', 'Y').to_euler()
+        cam_data.ortho_scale = L * 1.05 + rb * 1.6
+        scene.render.filepath = os.path.join(SPRITES, f't{i:02d}.png')
+        bpy.ops.render.render(write_still=True)
+        base = world_to_camera_view(scene, cam, Vector((0, 3, 0)))
+        tip = world_to_camera_view(scene, cam, ob.matrix_world @ Vector((0, 0, L)))
+        info.append({'i': i, 'px': round(base.x * sw, 1), 'py': round((1 - base.y) * sh, 1), 'tx': round(tip.x * sw, 1), 'ty': round((1 - tip.y) * sh, 1),
+                     'rb_px': round(rb / cam_data.ortho_scale * sh, 1)})
+        bpy.data.objects.remove(ob, do_unlink=True)
+    json.dump(info, open(os.path.join(SPRITES, 'sprites.json'), 'w'))
+    print('wrote', NSPR, 'sprites to', SPRITES)
+else:
+    scene.render.filepath = OUT
+    scene.frame_set(FRAME)
+    if SAVE: bpy.ops.wm.save_as_mainfile(filepath=SAVE)
+    bpy.ops.render.render(write_still=True)
+    print('wrote', OUT)

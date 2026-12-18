@@ -17,9 +17,13 @@ APP=clownfish/roku tools/deploy_roku.sh --app
 # result comes 15 s in, so nothing is missed
 (nc "$ROKU_IP" 8085 > "$LOG" 2>&1 &)
 echo "benchmark running (about 2 minutes)..."
-sleep 100
+sleep 112
 (echo "r2d2_bitmaps"; sleep 3) | nc "$ROKU_IP" 8080 > "$MEM" 2>&1 || true
-sleep 15
+# the benchmark's results panel, as a screenshot
+R=$(curl -s --max-time 60 --user "rokudev:$ROKU_PASS" --digest -F "mysubmit=Screenshot" -F "archive=" -F "passwd=" "http://$ROKU_IP/plugin_inspect" || true)
+p=$(echo "$R" | grep -o 'pkgs/dev[^"'"'"']*' | head -1)
+[[ -n $p ]] && curl -s --max-time 60 --user "rokudev:$ROKU_PASS" --digest -o /tmp/clownfish-bench.jpg "http://$ROKU_IP/$p" && echo "screenshot: /tmp/clownfish-bench.jpg"
+sleep 2
 pkill -f "nc $ROKU_IP 8085" || true
 echo; echo "=== results ==="; grep -a -E "clown:|rror" "$LOG" | tail -40 || true; grep -a "Available" "$MEM" | head -1 || true
 echo "(full log: $LOG)"

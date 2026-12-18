@@ -1,53 +1,55 @@
 # Clownfish (second screensaver, work in progress)
 
-A close-up companion to Roku Reef: three or four clownfish weaving through a bubble-tip anemone that fills the whole
-screen, passing in front of some tentacles and behind others. The colours are after the classic clownfish-in-anemone
-photograph: deep green shadows between the bulbs, glowing yellow-green rims, a dark pore at each tip.
+A photoreal close-up: three or four clownfish weaving through a bubble-tip anemone that fills the whole screen,
+passing in front of some tentacles and behind others. Fewer assets than Roku Reef, each of much higher quality, and
+everything moving smoothly at 30 fps.
 
-![Browser prototype: clownfish among glowing green bubble-tip anemone tentacles](preview.jpg)
+![Blender render of the anemone (with a flat clownfish photo for scale)](blender/tests/05_emerald_full.jpg)
 
-**Status:** browser prototype only (`poc/index.html`). The Roku port comes once the look is settled.
+![The 3D clownfish from eight headings](blender/tests/06_fish_turntable.jpg)
 
-## Run it
+## How it works
 
-```bash
-open -a "Google Chrome" clownfish/poc/index.html
-```
+**Live on the TV, pre-rendered in Blender.** The TV can't render 3D, so everything that needs real lighting is
+rendered once on the Mac with Blender (Cycles), and the TV moves and blends those images in real time. The movement is
+generated live (pseudo-random), so nothing repeats and no video needs storing.
 
-Go full screen (⌃⌘F). Keys: **D** stats (fps), **N** a new anemone.
+- **Anemone** (`blender/anemone_scene.py`): a procedural bubble-tip anemone (*Entacmaea quadricolor*). Every tentacle is
+  real geometry, a stem swelling into a slightly lopsided bulb with a pigmented tip, made of translucent tissue
+  (subsurface scattering) with a wet coat, glowing rims where light passes through the thin wall, and fine wandering
+  lines running out from the tip. Lit from above and behind, with a real lens blur. On the TV it becomes an opaque
+  backdrop (the deep part of the bed) plus layers of tentacle images that each sway smoothly about their base.
+- **Clownfish** (`tools/fish_prep.py`, `blender/fish_model.py`): a 3D model built from a high-resolution photo. The
+  side photo becomes a two-sided surface at the real thickness of a clownfish (an elliptical body about 42% as wide as
+  it is deep, thin translucent fins), with the photo's detail on both flanks. The pectoral fins are separate, hinged
+  parts; the body under them was painted in. It swims with a wave travelling back along the body and alternating
+  pectoral strokes, and can be rendered from any heading: side-on, head-on, tail-on and everything between.
+- **TV app** (`roku/`): the fish are baked at 16 headings x 12 swim frames (`tools/bake_fish.py`). Each fish on screen
+  blends its two nearest headings and two nearest swim frames, so it turns and swims with no visible steps. A fish
+  has a depth and is drawn inside the matching tentacle layer, so the layers in front of it hide it.
 
-Debug: `?sprites=4` shows one layer's tentacle variants (`&rot=.3` rotated), `?only=5` / `?skip=5` draws only / all but one live layer, `?fish=0` hides the fish.
+The browser prototype in `poc/` was the first sketch of the layout (tentacles drawn in code); the Blender renders
+replace its drawing.
 
-| Param | Meaning |
+## Tools
+
+| | |
 |---|---|
-| `?view=0.45` | camera angle: `0` looks down onto the tentacle tips (like the classic photo), `1` is level with them, looking into the anemone; default 0.45 |
-| `?fish=3` | number of clownfish (default 3 or 4) |
-| `?seed=123` | reproducible anemone |
-| `?t=8` | render one frame after 8 simulated seconds (for snapshots) |
+| `blender/anemone_scene.py` | render the anemone: `Blender -b -P clownfish/blender/anemone_scene.py -- --out x.png --res 1 --samples 128 [--fish photo.png]` |
+| `tools/fish_prep.py` | prepare the clownfish photo (pectoral fin cut out, body painted in, thickness map) into `blender/fish/` |
+| `blender/fish_model.py` | render the 3D clownfish: `-- --out x.png --headings 0,90,180 --phase 0.25 [--sheet]` |
+| `tools/bake_fish.py` | bake all fish views into sheets for the TV app (`roku/images/`) |
+| `tools/make_test_assets.py` | stand-in images at the planned sizes and counts, for TV performance tests |
+| `tools/tv_perf_test.sh` | install the app on the TV, record its benchmark (frame rate per layer, texture memory), reinstall Roku Reef |
 
-## How it's built
+`Blender` is `/Applications/Blender.app/Contents/MacOS/Blender` (5.3). Renders in `blender/tests/` show the progress.
 
-- **Tentacles** are drawn procedurally, not photographed: each is an egg-shaped bulb (rounder seen from the tip, longer
-  seen from the side) on a stalk that fades into the shadows, with fine ribs running out from the tip pore, a glowing
-  translucent rim, a soft sheen from above and a soft dark halo that shades whatever is behind it. Each layer has 14
-  shape/colour variants reused across the bed.
-- **Stalks and bulbs are drawn in two passes per layer** (all stalks, then all bulbs), so a long stalk never cuts across a bulb that should be in front of it. Every tentacle image fades to transparent at its edges, and only concentric gradients are used (Chrome draws off-centre radial gradients with a visible seam), so no straight lines show when the tentacles sway.
-- **Seven depth layers.** The two farthest are baked once into a blurred, darkened backdrop. Four sway live with a surge
-  that travels across the bed, and the nearest is a sparse, out-of-focus layer in front of everything. Tentacles near a
-  fish lean out of its way.
-- **Clownfish** use one high-resolution side photo, drawn as a sliced 2.5D body like the reef screensaver: the tail beats
-  with a travelling wave, and turns narrow the fish smoothly instead of folding it. Each fish has a depth: it's drawn
-  between the layers either side of it, smaller and greener the deeper it is, and drifts between nestling deep in the
-  tentacles and coming up to the front.
-- It runs at 60 fps in Chrome on a Mac.
-
-**For the TV:** the layers map onto Roku Posters (a tentacle sways by rotating about its base, which Roku does cheaply),
-with the fish moved between layer groups as they change depth. Developer Mode allows only one sideloaded app at a time,
-so this and Roku Reef can't both be installed that way: installing one replaces the other, unless one is published as a
-private (beta) channel.
+**On the TV:** Developer Mode allows one sideloaded app, so installing this replaces Roku Reef (the test script puts
+Roku Reef back afterwards). `tools/deploy_roku.sh` takes `APP=clownfish/roku` to deploy this app.
 
 ## Credits
 
 - Clownfish photo: [Amphiprion ocellaris (Clown anemonefish) Nemo](https://commons.wikimedia.org/wiki/File:Amphiprion_ocellaris_(Clown_anemonefish)_Nemo.jpg)
-  by Nick Hobgood, CC BY-SA 3.0 (cut out and mirrored).
-- The anemone is drawn in code; the classic Apple clownfish wallpaper was used only as a colour reference.
+  by Nick Hobgood, CC BY-SA 3.0 (cut out, mirrored, pectoral fin separated, body painted in under it, mapped onto a
+  3D model).
+- The anemone is generated in Blender; the classic Apple clownfish wallpaper was used only as a colour reference.
