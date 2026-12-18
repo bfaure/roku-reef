@@ -8,18 +8,18 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 : "${ROKU_IP:?set ROKU_IP to the IP address of the TV}"; : "${ROKU_PASS:?set ROKU_PASS to the Developer Mode password}"
-LOG=/tmp/clownfish-perf.log; : > "$LOG"
+# whatever happens, put Roku Reef back afterwards
+trap 'echo; echo "putting Roku Reef back as the screensaver..."; tools/deploy_roku.sh || tools/deploy_roku.sh' EXIT
+LOG=/tmp/clownfish-perf.log; MEM=/tmp/clownfish-mem.log; : > "$LOG"; : > "$MEM"
 [[ -f clownfish/roku/images/meta.json ]] || python3 clownfish/tools/make_test_assets.py
-# start listening to the console before the app launches, so nothing is missed
-(nc "$ROKU_IP" 8085 > "$LOG" 2>&1 &) ; sleep 1
 APP=clownfish/roku tools/deploy_roku.sh --app
+# connect to the console right after launch (installing resets any earlier connection); the benchmark's first
+# result comes 15 s in, so nothing is missed
+(nc "$ROKU_IP" 8085 > "$LOG" 2>&1 &)
 echo "benchmark running (about 2 minutes)..."
 sleep 100
-{ echo; echo "=== r2d2_bitmaps (texture memory) ==="; } >> "$LOG"
-(echo "r2d2_bitmaps"; sleep 3) | nc "$ROKU_IP" 8080 >> "$LOG" 2>&1 || true
+(echo "r2d2_bitmaps"; sleep 3) | nc "$ROKU_IP" 8080 > "$MEM" 2>&1 || true
 sleep 15
 pkill -f "nc $ROKU_IP 8085" || true
-echo; echo "=== results ==="; grep -E "clown:|BENCH|HITCH|Available|Used|Max" "$LOG" | tail -40
-echo; echo "putting Roku Reef back as the screensaver..."
-tools/deploy_roku.sh
-echo "done (full log: $LOG)"
+echo; echo "=== results ==="; grep -a -E "clown:|rror" "$LOG" | tail -40 || true; grep -a "Available" "$MEM" | head -1 || true
+echo "(full log: $LOG)"

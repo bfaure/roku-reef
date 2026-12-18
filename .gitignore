@@ -27,3 +27,4 @@ roku/images/
 
 # Clownfish app: images are generated (stand-ins: clownfish/tools/make_test_assets.py; later the Blender bake)
 clownfish/roku/images/
+clownfish/blender/fish/

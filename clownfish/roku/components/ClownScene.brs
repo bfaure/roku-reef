@@ -35,12 +35,11 @@ sub init()
     m.layers.Push({g: g, items: items})
   end for
   m.front = m.world.createChild("Group")   ' fish in front of every layer
-  ' fish sheets: kept resident by invisible holders, so switching a window between sheets never waits on a load
+  ' fish sheets (each at most screen size: bigger textures may be scaled down on some devices)
   m.fm = m.meta.fish
   m.sheetUri = []
   for each sh in m.fm.sheets
     m.sheetUri.Push(img(sh.uri))
-    hold = m.world.createChild("Poster") : hold.uri = img(sh.uri) : hold.width = 4 : hold.height = 4 : hold.opacity = 0.0
   end for
   m.fish = []
   for i = 0 to m.meta.nFish - 1
@@ -127,9 +126,17 @@ function newFish(i as integer) as object
   f.tx = f.x : f.ty = f.y : f.tz = f.z : f.timer = 0.0 : f.hover = 0.0 : f.pitch = 0.0 : f.li = -2 : f.tint = -1
   f.g = m.world.createChild("Group")
   f.wins = []
+  ' each window holds one Poster per sheet and shows only the one it needs: setting a Poster's uri to another sheet
+  ' makes the TV decode that whole sheet again (measured: several 2048 px reloads a second), toggling visibility doesn't
   for k = 0 to 3
-    w = f.g.createChild("Group") : p = w.createChild("Poster")
-    f.wins.Push({w: w, p: p, sheet: -1, cell: -1, cw: -1, ch: -1})
+    w = f.g.createChild("Group")
+    ps = []
+    for si = 0 to m.sheetUri.Count() - 1
+      p = w.createChild("Poster") : sh = m.fm.sheets[si]
+      p.uri = m.sheetUri[si] : p.width = sh.w : p.height = sh.h : p.visible = false
+      ps.Push(p)
+    end for
+    f.wins.Push({w: w, ps: ps, p: ps[0], sheet: -1, cell: -1, cw: -1, ch: -1})
   end for
   pickTarget(f)
   return f
@@ -187,8 +194,8 @@ sub setWin(win as object, cell as integer, op as float)
   c = m.fm.cells[cell]   ' [sheet, x, y, w, h, ax, ay]
   if win.cell <> cell then
     if win.sheet <> c[0] then
-      win.sheet = c[0] : sh = m.fm.sheets[c[0]]
-      win.p.uri = m.sheetUri[c[0]] : win.p.width = sh.w : win.p.height = sh.h
+      win.p.visible = false
+      win.sheet = c[0] : win.p = win.ps[c[0]] : win.p.visible = true
     end if
     win.p.translation = [-c[1], -c[2]]
     if c[3] <> win.cw or c[4] <> win.ch then
@@ -237,7 +244,9 @@ sub drawFish(f as object)
   if t <> f.tint then
     f.tint = t
     for each w in f.wins
-      w.p.blendColor = tints[t]
+      for each p in w.ps
+        p.blendColor = tints[t]
+      end for
     end for
   end if
 end sub
@@ -290,6 +299,6 @@ sub onTick()
 end sub
 
 sub printStats()
-  print "clown: " + Str(Int(m.ticks / m.statT * 10) / 10) + " ticks/s, sim " + Str(Int(m.workMs / m.ticks * 10) / 10) + " ms/tick, worst" + Str(m.hMax) + " ms, long ticks" + Str(m.hN)
+  print "clown: STATS " + Str(Int(m.ticks / m.statT * 10) / 10) + " ticks/s, sim " + Str(Int(m.workMs / m.ticks * 10) / 10) + " ms/tick, worst" + Str(m.hMax) + " ms, long ticks" + Str(m.hN)
   m.ticks = 0 : m.workMs = 0 : m.statT = 0.0 : m.hMax = 0 : m.hN = 0
 end sub

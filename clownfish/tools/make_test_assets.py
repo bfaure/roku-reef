@@ -78,15 +78,15 @@ def fish_cell(hi, fi):
     dr.text((cx - 12, cy - 8), f'{hi}', fill=(0, 0, 0, 255))
     return im
 cells_img = [fish_cell(hi, fi) for hi in range(nH) for fi in range(nF)]
-SW = 2048; sheets = []; cells = []; cur = None; X = Y = rowH = 0
+SW, SH = 1920, 1080; sheets = []; cells = []; cur = None; X = Y = rowH = 0
 def new_sheet():
     global cur, X, Y, rowH
-    cur = Image.new('RGBA', (SW, SW), (0, 0, 0, 0)); sheets.append(cur); X = Y = rowH = 0
+    cur = Image.new('RGBA', (SW, SH), (0, 0, 0, 0)); sheets.append(cur); X = Y = rowH = 0
 new_sheet()
 for im in cells_img:
     w, h = im.size
     if X + w + 2 > SW: X = 0; Y += rowH + 2; rowH = 0
-    if Y + h > SW: new_sheet()
+    if Y + h > SH: new_sheet()
     cur.paste(im, (X, Y)); cells.append([len(sheets) - 1, X, Y, w, h, w // 2, h // 2]); X += w + 2; rowH = max(rowH, h)
 sheet_meta = []
 for i, sh in enumerate(sheets):
