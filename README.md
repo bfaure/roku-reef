@@ -15,9 +15,9 @@ A photoreal, never-repeating coral reef screensaver. Real photo cut-outs of fish
 **The same look in the browser prototype** (December 2026, with every improvement since the TV screenshots above: the
 smoother shark, true-colour clownfish, solid jellyfish, fold-free turns):
 
-| Shark, turtle, emperor angelfish, Moorish idol and clownfish | A manta ray, clownfish and yellow tang |
+| Shark, turtle, angelfish, Moorish idol and clownfish | A manta ray, clownfish and yellow tang |
 |---|---|
-| ![Browser prototype: a blacktip reef shark and a sea turtle over the reef, with an emperor angelfish, a Moorish idol and clownfish in their anemones](docs/screenshots/browser-shark-turtle.jpg) | ![Browser prototype: a manta ray over the reef, clownfish in an anemone, a yellow tang and a solid golden jellyfish](docs/screenshots/browser-manta.jpg) |
+| ![Browser prototype: a blacktip reef shark and a sea turtle over the reef, with an angelfish, a Moorish idol and clownfish in their anemones](docs/screenshots/browser-shark-turtle.jpg) | ![Browser prototype: a manta ray over the reef, clownfish in an anemone, a yellow tang and a solid golden jellyfish](docs/screenshots/browser-manta.jpg) |
 
 The TV build uses the **clear** look shown above: open water, a crisp reef, and fewer, bigger fish. The original deep-reef look is still one setting away: `LOOK=reef` (see the **Look** note under [Getting it onto a Roku TV](#getting-it-onto-a-roku-tv)).
 
