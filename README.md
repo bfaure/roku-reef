@@ -6,11 +6,18 @@ A photoreal, never-repeating coral reef screensaver. Real photo cut-outs of fish
 
 ![Roku Reef running on a Roku TV: a blacktip reef shark and a sea turtle over the reef, with a treasure chest on the sand](docs/screenshots/roku-clear-shark-turtle.jpg)
 
-<sub>All screenshots are taken on the TV itself (a TCL Roku TV) with the Roku's developer screenshot tool, not from the browser.</sub>
+<sub>These first three screenshots are taken on the TV itself (a TCL Roku TV) with the Roku's developer screenshot tool (`tools/tv_screenshots.sh`).</sub>
 
 | A manta ray passing over | The second reef layout |
 |---|---|
 | ![Manta ray, blue tang and clownfish over the reef](docs/screenshots/roku-clear-manta.jpg) | ![Blue tang and Moorish idol over a reef with a large brain coral and sea fan](docs/screenshots/roku-clear-reef2.jpg) |
+
+**The same look in the browser prototype** (December 2026, with every improvement since the TV screenshots above: the
+smoother shark, true-colour clownfish, solid jellyfish, fold-free turns):
+
+| Shark, turtle, emperor angelfish, Moorish idol and clownfish | A manta ray, clownfish and yellow tang |
+|---|---|
+| ![Browser prototype: a blacktip reef shark and a sea turtle over the reef, with an emperor angelfish, a Moorish idol and clownfish in their anemones](docs/screenshots/browser-shark-turtle.jpg) | ![Browser prototype: a manta ray over the reef, clownfish in an anemone, a yellow tang and a solid golden jellyfish](docs/screenshots/browser-manta.jpg) |
 
 The TV build uses the **clear** look shown above: open water, a crisp reef, and fewer, bigger fish. The original deep-reef look is still one setting away: `LOOK=reef` (see the **Look** note under [Getting it onto a Roku TV](#getting-it-onto-a-roku-tv)).
 
