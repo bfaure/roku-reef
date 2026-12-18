@@ -1,0 +1,217 @@
+# anemone_scene.py: build a bubble-tip anemone (Entacmaea quadricolor) close-up in Blender and render it with Cycles.
+#   /Applications/Blender.app/Contents/MacOS/Blender -b -P clownfish/blender/anemone_scene.py -- [options]
+# options: --out PATH (png), --res 0.5 (fraction of 1920x1080), --samples 128, --seed 1, --frame N (sway phase),
+#          --save PATH.blend (keep the scene for inspection)
+# The tentacles are real geometry: a stem that swells into a bulb with a pigmented tip, each with a slight lean, on a
+# gently domed oral disc. The material is translucent tissue (subsurface scattering) with a wet coat, fine lengthwise
+# ribs and a colour that runs from olive-brown at the base to glowing yellow-green at the bulb. Lit from above and
+# from behind (light through the bulbs gives the glowing rims), with a real lens blur.
+import bpy, bmesh, math, random, sys, os
+from mathutils import Vector, Matrix
+
+argv = sys.argv[sys.argv.index('--') + 1:] if '--' in sys.argv else []
+def arg(name, default, cast=str):
+    return cast(argv[argv.index(name) + 1]) if name in argv else default
+OUT = arg('--out', '/tmp/anemone.png'); RES = arg('--res', .5, float); SAMPLES = arg('--samples', 128, int)
+SEED = arg('--seed', 1, int); FRAME = arg('--frame', 0, int); SAVE = arg('--save', '')
+rnd = random.Random(SEED)
+
+# ---------------------------------------------------------------- clean scene
+bpy.ops.wm.read_factory_settings(use_empty=True)
+scene = bpy.context.scene
+scene.unit_settings.system = 'METRIC'
+
+# ---------------------------------------------------------------- tentacle mesh
+NU, NV = 40, 72  # around, along
+
+def radius(s, rs, rb, L=2.5):
+    """Tentacle radius along its length s (0 = base, 1 = tip): a slim stem that swells into the bubble, rounded at the
+    tip, with a slight pinch just below the very tip (the 'bubble' is the swollen part, the tip a small knob)."""
+    stem = rs * (1 - .12 * s)
+    hl = min(.42, rb * 1.12 / L); c = 1 - hl   # bulb half-length (about its radius: a round bubble) and centre
+    u = (s - c) / hl
+    bulb = rb * math.sqrt(max(0.0, 1 - u * u)) if u < 1 else 0.0
+    if s > c: bulb = rb * math.sqrt(max(0.0, 1 - u * u)) ** .85
+    # smooth max of stem and bulb (no crease where they meet)
+    k = rs * .6
+    h = max(0.0, min(1.0, .5 + .5 * (bulb - stem) / k))
+    r = stem * (1 - h) + bulb * h + k * h * (1 - h) * .5
+    if s > .985: r = min(r, rs * .55 * math.sqrt(max(0.0, (1 - s) / .015)) + 1e-4)
+    return r
+
+def make_tentacle(name, L, rs, rb, lean, lean_dir):
+    """Mesh along a gently curved spine (local +Z, leaning toward lean_dir), origin at the base."""
+    bm = bmesh.new()
+    s_layer = bm.verts.layers.float.new('s')
+    uv_layer = bm.loops.layers.uv.new('UVMap')
+    lx, ly = math.cos(lean_dir) * lean, math.sin(lean_dir) * lean
+    def spine(s): return Vector((lx * L * s * s, ly * L * s * s, L * s))
+    def tangent(s): return Vector((2 * lx * L * s, 2 * ly * L * s, L)).normalized()
+    rings = []
+    ref = Vector((1, 0, 0))
+    for j in range(NV + 1):
+        s = j / NV
+        # more rings toward the bulb (where the shape changes)
+        s = 1 - (1 - s) ** 1.35
+        p, t = spine(s), tangent(s)
+        n = (ref - t * ref.dot(t)).normalized(); b = t.cross(n); ref = n
+        r = radius(s, rs, rb, L)
+        ring = []
+        for i in range(NU):
+            a = i / NU * math.tau
+            v = bm.verts.new(p + (n * math.cos(a) + b * math.sin(a)) * r)
+            v[s_layer] = s
+            ring.append(v)
+        rings.append((ring, s))
+    tip = bm.verts.new(spine(1.0) + tangent(1.0) * 1e-4); tip[s_layer] = 1.0
+    for j in range(NV):
+        (r0, s0), (r1, s1) = rings[j], rings[j + 1]
+        for i in range(NU):
+            i2 = (i + 1) % NU
+            f = bm.faces.new((r0[i], r0[i2], r1[i2], r1[i]))
+            for loop, (uu, vv) in zip(f.loops, ((i / NU, s0), ((i + 1) / NU, s0), ((i + 1) / NU, s1), (i / NU, s1))):
+                loop[uv_layer].uv = (uu, vv)
+    last = rings[-1][0]
+    for i in range(NU):
+        f = bm.faces.new((last[i], last[(i + 1) % NU], tip))
+        for loop, (uu, vv) in zip(f.loops, ((i / NU, 1), ((i + 1) / NU, 1), ((i + .5) / NU, 1))):
+            loop[uv_layer].uv = (uu, vv)
+    me = bpy.data.meshes.new(name); bm.to_mesh(me); bm.free()
+    for poly in me.polygons: poly.use_smooth = True
+    return me
+
+# ---------------------------------------------------------------- material
+def tissue_material():
+    m = bpy.data.materials.new('anemone'); m.use_nodes = True
+    nt = m.node_tree; N = nt.nodes; Lk = nt.links; N.clear()
+    out = N.new('ShaderNodeOutputMaterial'); bsdf = N.new('ShaderNodeBsdfPrincipled')
+    Lk.new(bsdf.outputs[0], out.inputs['Surface'])
+    attr = N.new('ShaderNodeAttribute'); attr.attribute_name = 's'
+    # colour along the tentacle
+    ramp = N.new('ShaderNodeValToRGB'); cr = ramp.color_ramp
+    stops = [(0.0, (.02, .04, .008)), (.4, (.035, .11, .012)), (.6, (.07, .25, .018)), (.85, (.2, .5, .035)),
+             (.985, (.17, .42, .03)), (.996, (.1, .05, .05)), (1.0, (.07, .02, .04))]
+    cr.elements[0].position, cr.elements[0].color = stops[0][0], (*stops[0][1], 1)
+    cr.elements[1].position, cr.elements[1].color = stops[-1][0], (*stops[-1][1], 1)
+    for pos, col in stops[1:-1]:
+        e = cr.elements.new(pos); e.color = (*col, 1)
+    Lk.new(attr.outputs['Fac'], ramp.inputs['Fac'])
+    # per-tentacle variation: some yellower, some deeper green
+    info = N.new('ShaderNodeObjectInfo')
+    hsv = N.new('ShaderNodeHueSaturation')
+    mr = N.new('ShaderNodeMapRange'); mr.inputs['To Min'].default_value = .47; mr.inputs['To Max'].default_value = .53
+    Lk.new(info.outputs['Random'], mr.inputs['Value']); Lk.new(mr.outputs['Result'], hsv.inputs['Hue'])
+    mv = N.new('ShaderNodeMapRange'); mv.inputs['To Min'].default_value = .8; mv.inputs['To Max'].default_value = 1.2
+    Lk.new(info.outputs['Random'], mv.inputs['Value']); Lk.new(mv.outputs['Result'], hsv.inputs['Value'])
+    Lk.new(ramp.outputs['Color'], hsv.inputs['Color'])
+    # fine lengthwise ribs (bands around the circumference): a little darker in the grooves, and as bump
+    uv = N.new('ShaderNodeTexCoord')
+    sep = N.new('ShaderNodeSeparateXYZ'); Lk.new(uv.outputs['UV'], sep.inputs[0])
+    mul = N.new('ShaderNodeMath'); mul.operation = 'MULTIPLY'; mul.inputs[1].default_value = 44 * math.tau
+    Lk.new(sep.outputs['X'], mul.inputs[0])
+    sn = N.new('ShaderNodeMath'); sn.operation = 'SINE'; Lk.new(mul.outputs[0], sn.inputs[0])
+    rib = N.new('ShaderNodeMapRange'); rib.inputs['From Min'].default_value = -1; rib.inputs['To Min'].default_value = .9
+    Lk.new(sn.outputs[0], rib.inputs['Value'])
+    mix = N.new('ShaderNodeMix'); mix.data_type = 'RGBA'; mix.blend_type = 'MULTIPLY'; mix.inputs['Factor'].default_value = 1
+    Lk.new(hsv.outputs['Color'], mix.inputs[6]); Lk.new(rib.outputs['Result'], mix.inputs[7])
+    Lk.new(mix.outputs[2], bsdf.inputs['Base Color'])
+    bump = N.new('ShaderNodeBump'); bump.inputs['Strength'].default_value = .09; bump.inputs['Distance'].default_value = .004
+    noise = N.new('ShaderNodeTexNoise'); noise.inputs['Scale'].default_value = 38; noise.inputs['Detail'].default_value = 6
+    hsum = N.new('ShaderNodeMath'); hsum.operation = 'MULTIPLY_ADD'; hsum.inputs[1].default_value = .6
+    Lk.new(noise.outputs['Fac'], hsum.inputs[0]); Lk.new(sn.outputs[0], hsum.inputs[2])
+    Lk.new(hsum.outputs[0], bump.inputs['Height']); Lk.new(bump.outputs['Normal'], bsdf.inputs['Normal'])
+    # translucent tissue + a wet coat
+    bsdf.inputs['Subsurface Weight'].default_value = 1.0
+    bsdf.inputs['Subsurface Radius'].default_value = (.5, 1.0, .22)
+    bsdf.inputs['Subsurface Scale'].default_value = .38
+    bsdf.inputs['Roughness'].default_value = .45
+    bsdf.inputs['IOR'].default_value = 1.38
+    bsdf.inputs['Specular IOR Level'].default_value = .35
+    bsdf.inputs['Coat Weight'].default_value = .3
+    bsdf.inputs['Coat Roughness'].default_value = .16
+    return m
+
+mat = tissue_material()
+
+# ---------------------------------------------------------------- the anemone bed
+# Units: metres-like, tentacles ~2.5 long, bulbs ~1 across. Bases on a domed disc; tentacles lean outward from the
+# centre and a little toward the camera (which is at -Y).
+col = bpy.data.collections.new('tentacles'); scene.collection.children.link(col)
+variants = []
+for k in range(18):
+    L = rnd.uniform(1.7, 2.5); rs = rnd.uniform(.16, .21); rb = rnd.uniform(.46, .6)
+    variants.append((L, rs, rb))
+meshes = {}
+placed = []
+cx, cy = 0.0, 4.0
+attempts = 0
+while len(placed) < 420 and attempts < 20000:
+    attempts += 1
+    x = rnd.uniform(-9, 9); y = rnd.uniform(-2.5, 11)
+    d = math.hypot((x - cx) / 1.2, y - cy)
+    if d > 9.5: continue
+    if any((x - px) ** 2 + (y - py) ** 2 < .95 ** 2 for px, py, _ in placed): continue
+    z = 1.2 * math.cos(min(d / 9.5, 1) * math.pi / 2) ** 1.5  # domed oral disc
+    placed.append((x, y, z))
+for idx, (x, y, z) in enumerate(placed):
+    vi = rnd.randrange(len(variants)); L, rs, rb = variants[vi]
+    out_dir = math.atan2(y - cy, x - cx)
+    lean = rnd.uniform(.08, .32); ld = out_dir + rnd.uniform(-.8, .8)
+    key = (vi, round(lean, 2), round(ld % math.tau, 1))
+    me = make_tentacle(f't{idx}', L * rnd.uniform(.92, 1.08), rs, rb, lean, ld)
+    me.materials.append(mat)
+    ob = bpy.data.objects.new(f't{idx}', me); col.objects.link(ob)
+    ob.location = (x, y, z)
+    ob.rotation_euler = (rnd.uniform(-.06, .06) - .1, rnd.uniform(-.06, .06), rnd.uniform(0, math.tau))
+
+# the oral disc / column under the tentacles (only glimpsed in the deep gaps)
+bpy.ops.mesh.primitive_uv_sphere_add(radius=1, location=(cx, cy, -1.2), segments=64, ring_count=32)
+disc = bpy.context.active_object; disc.scale = (12, 10.5, 2.4)
+dm = bpy.data.materials.new('disc'); dm.use_nodes = True
+db = dm.node_tree.nodes['Principled BSDF']; db.inputs['Base Color'].default_value = (.02, .035, .012, 1); db.inputs['Roughness'].default_value = .6
+disc.data.materials.append(dm)
+
+# ---------------------------------------------------------------- camera, light, world
+cam_data = bpy.data.cameras.new('cam'); cam = bpy.data.objects.new('cam', cam_data); scene.collection.objects.link(cam)
+scene.camera = cam
+cam.location = (0, -5.5, 8.5)
+target = Vector((0, 3.0, 1.4))
+cam.rotation_euler = (target - cam.location).to_track_quat('-Z', 'Y').to_euler()
+cam_data.lens = 50
+cam_data.dof.use_dof = True
+cam_data.dof.focus_distance = (target - cam.location).length - 1.5
+cam_data.dof.aperture_fstop = 2.2
+
+world = bpy.data.worlds.new('water'); scene.world = world; world.use_nodes = True
+bg = world.node_tree.nodes['Background']; bg.inputs['Color'].default_value = (.004, .022, .018, 1); bg.inputs['Strength'].default_value = 1.0
+
+def area(name, loc, rot, size, energy, color):
+    ld = bpy.data.lights.new(name, 'AREA'); ld.shape = 'DISK'; ld.size = size; ld.energy = energy; ld.color = color
+    ob = bpy.data.objects.new(name, ld); scene.collection.objects.link(ob); ob.location = loc; ob.rotation_euler = rot
+    return ob
+# sunlight from above through the water (soft, slightly cyan), a back light behind the bed (light through the bulbs),
+# and a weak fill from the camera side
+area('sun', (3, 1, 14), (0, 0, 0), 7, 2600, (.85, 1.0, .88))
+area('back', (0, 17, 6), (math.radians(-72), 0, 0), 10, 3200, (.8, 1.0, .7))
+area('fill', (-4, -10, 6), (math.radians(60), 0, math.radians(-20)), 8, 220, (.7, .9, 1.0))
+
+# ---------------------------------------------------------------- render
+scene.render.engine = 'CYCLES'
+prefs = bpy.context.preferences.addons['cycles'].preferences
+try:
+    prefs.compute_device_type = 'METAL'; prefs.get_devices()
+    for d in prefs.devices: d.use = True
+    scene.cycles.device = 'GPU'
+except Exception as e:
+    print('GPU setup failed, using CPU:', e)
+scene.cycles.samples = SAMPLES
+scene.cycles.use_denoising = True
+scene.cycles.max_bounces = 8; scene.cycles.transmission_bounces = 8
+scene.render.resolution_x = 1920; scene.render.resolution_y = 1080; scene.render.resolution_percentage = int(RES * 100)
+scene.view_settings.view_transform = 'AgX'; scene.view_settings.look = 'AgX - Medium High Contrast'
+scene.render.image_settings.file_format = 'PNG'
+scene.render.filepath = OUT
+scene.frame_set(FRAME)
+if SAVE: bpy.ops.wm.save_as_mainfile(filepath=SAVE)
+bpy.ops.render.render(write_still=True)
+print('wrote', OUT)
