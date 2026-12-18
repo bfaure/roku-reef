@@ -42,14 +42,25 @@ def radius(s, rs, rb, L=2.5):
     if s > .985: r = min(r, rs * .55 * math.sqrt(max(0.0, (1 - s) / .015)) + 1e-4)
     return r
 
-def make_tentacle(name, L, rs, rb, lean, lean_dir):
-    """Mesh along a gently curved spine (local +Z, leaning toward lean_dir), origin at the base."""
+def make_tentacle(name, L, rs, rb, lean, lean_dir, org=None):
+    """Mesh along a gently curved spine (local +Z, leaning toward lean_dir), origin at the base. org (a random.Random)
+    makes it organic: a slightly oval, lumpy cross-section, a soft S-bend in the stem, a bulb that is a little
+    lopsided and sometimes squashed or drawn out at the tip, so no two tentacles are the same."""
+    org = org or random.Random(0)
+    lobes = [(k, org.uniform(-1, 1) * a, org.uniform(0, math.tau)) for k, a in ((2, .05), (3, .02), (4, .008))]
+    lumps = [(org.uniform(2, 6), org.uniform(0, math.tau), org.uniform(.01, .03)) for _ in range(3)]
+    sb, sp, sd = org.uniform(-.06, .06), org.uniform(0, math.tau), org.uniform(0, math.tau)   # S-bend
+    squash = org.uniform(.88, 1.12)            # bulb drawn out (>1) or squashed (<1) along its length
+    tilt = org.uniform(-.04, .04)              # bulb leaning off the stem axis
     bm = bmesh.new()
     s_layer = bm.verts.layers.float.new('s')
     uv_layer = bm.loops.layers.uv.new('UVMap')
     lx, ly = math.cos(lean_dir) * lean, math.sin(lean_dir) * lean
-    def spine(s): return Vector((lx * L * s * s, ly * L * s * s, L * s))
-    def tangent(s): return Vector((2 * lx * L * s, 2 * ly * L * s, L)).normalized()
+    ox, oy = math.cos(sd), math.sin(sd)
+    def spine(s):
+        w = sb * L * math.sin(math.pi * s * 1.4 + sp) * s + tilt * L * max(0.0, s - .6) ** 2 * 6
+        return Vector((lx * L * s * s + ox * w, ly * L * s * s + oy * w, L * s * (1 + (squash - 1) * max(0.0, s - .55))))
+    def tangent(s, e=1e-3): return (spine(min(1.0, s + e)) - spine(max(0.0, s - e))).normalized()
     rings = []
     ref = Vector((1, 0, 0))
     for j in range(NV + 1):
@@ -62,7 +73,10 @@ def make_tentacle(name, L, rs, rb, lean, lean_dir):
         ring = []
         for i in range(NU):
             a = i / NU * math.tau
-            v = bm.verts.new(p + (n * math.cos(a) + b * math.sin(a)) * r)
+            k = 1.0
+            for kk, amp, ph in lobes: k += amp * math.sin(kk * a + ph) * (.4 + .6 * s)
+            for fr, ph, amp in lumps: k += amp * math.sin(fr * s * math.tau + ph) * math.cos(a * 2 + ph)
+            v = bm.verts.new(p + (n * math.cos(a) + b * math.sin(a)) * r * k)
             v[s_layer] = s
             ring.append(v)
         rings.append((ring, s))
@@ -92,8 +106,8 @@ def tissue_material():
     attr = N.new('ShaderNodeAttribute'); attr.attribute_name = 's'
     # colour along the tentacle
     ramp = N.new('ShaderNodeValToRGB'); cr = ramp.color_ramp
-    stops = [(0.0, (.02, .04, .008)), (.4, (.035, .11, .012)), (.6, (.07, .25, .018)), (.85, (.2, .5, .035)),
-             (.985, (.17, .42, .03)), (.996, (.1, .05, .05)), (1.0, (.07, .02, .04))]
+    stops = [(0.0, (.008, .03, .014)), (.4, (.014, .08, .03)), (.6, (.025, .16, .06)), (.85, (.06, .3, .1)),
+             (.985, (.05, .26, .09)), (.996, (.1, .05, .05)), (1.0, (.07, .02, .04))]
     cr.elements[0].position, cr.elements[0].color = stops[0][0], (*stops[0][1], 1)
     cr.elements[1].position, cr.elements[1].color = stops[-1][0], (*stops[-1][1], 1)
     for pos, col in stops[1:-1]:
@@ -110,15 +124,47 @@ def tissue_material():
     # fine lengthwise ribs (bands around the circumference): a little darker in the grooves, and as bump
     uv = N.new('ShaderNodeTexCoord')
     sep = N.new('ShaderNodeSeparateXYZ'); Lk.new(uv.outputs['UV'], sep.inputs[0])
-    mul = N.new('ShaderNodeMath'); mul.operation = 'MULTIPLY'; mul.inputs[1].default_value = 44 * math.tau
-    Lk.new(sep.outputs['X'], mul.inputs[0])
+    mul = N.new('ShaderNodeMath'); mul.operation = 'MULTIPLY'; mul.inputs[1].default_value = 52 * math.tau
+    wn = N.new('ShaderNodeTexNoise'); wn.inputs['Scale'].default_value = 6; wn.inputs['Detail'].default_value = 3
+    Lk.new(uv.outputs['UV'], wn.inputs['Vector'])
+    wo = N.new('ShaderNodeMath'); wo.operation = 'MULTIPLY_ADD'; wo.inputs[1].default_value = .035
+    Lk.new(wn.outputs['Fac'], wo.inputs[0]); Lk.new(sep.outputs['X'], wo.inputs[2])
+    Lk.new(wo.outputs[0], mul.inputs[0])
     sn = N.new('ShaderNodeMath'); sn.operation = 'SINE'; Lk.new(mul.outputs[0], sn.inputs[0])
-    rib = N.new('ShaderNodeMapRange'); rib.inputs['From Min'].default_value = -1; rib.inputs['To Min'].default_value = .9
-    Lk.new(sn.outputs[0], rib.inputs['Value'])
+    rib = N.new('ShaderNodeMapRange'); rib.inputs['From Min'].default_value = -1; rib.inputs['To Min'].default_value = .55
+    ribk = N.new('ShaderNodeMath'); ribk.operation = 'MULTIPLY'; Lk.new(sn.outputs[0], ribk.inputs[0])
+    fade = N.new('ShaderNodeTexNoise'); fade.inputs['Scale'].default_value = 9; Lk.new(uv.outputs['UV'], fade.inputs['Vector'])
+    fr = N.new('ShaderNodeMapRange'); fr.inputs['From Min'].default_value = .35; fr.inputs['From Max'].default_value = .65
+    Lk.new(fade.outputs['Fac'], fr.inputs['Value'])
+    snf = N.new('ShaderNodeMath'); snf.operation = 'MULTIPLY'; Lk.new(sn.outputs[0], snf.inputs[0]); Lk.new(fr.outputs['Result'], snf.inputs[1])
+    Lk.new(snf.outputs[0], rib.inputs['Value'])
     mix = N.new('ShaderNodeMix'); mix.data_type = 'RGBA'; mix.blend_type = 'MULTIPLY'; mix.inputs['Factor'].default_value = 1
     Lk.new(hsv.outputs['Color'], mix.inputs[6]); Lk.new(rib.outputs['Result'], mix.inputs[7])
-    Lk.new(mix.outputs[2], bsdf.inputs['Base Color'])
-    bump = N.new('ShaderNodeBump'); bump.inputs['Strength'].default_value = .09; bump.inputs['Distance'].default_value = .004
+    # pale internal lines (the mesenteries seen through the translucent wall), irregular in width and brightness
+    wv = N.new('ShaderNodeTexWave'); wv.wave_type = 'BANDS'; wv.bands_direction = 'X'
+    wv.inputs['Scale'].default_value = 61; wv.inputs['Distortion'].default_value = 4; wv.inputs['Detail'].default_value = 2
+    Lk.new(uv.outputs['UV'], wv.inputs['Vector'])
+    lr = N.new('ShaderNodeMapRange'); lr.inputs['From Min'].default_value = .8; lr.inputs['From Max'].default_value = 1.0; lr.inputs['To Max'].default_value = .28
+    Lk.new(wv.outputs['Fac'], lr.inputs['Value'])
+    bulbmask = N.new('ShaderNodeMapRange'); bulbmask.inputs['From Min'].default_value = .5; bulbmask.inputs['From Max'].default_value = .8
+    Lk.new(attr.outputs['Fac'], bulbmask.inputs['Value'])
+    lm = N.new('ShaderNodeMath'); lm.operation = 'MULTIPLY'; Lk.new(lr.outputs['Result'], lm.inputs[0]); Lk.new(bulbmask.outputs['Result'], lm.inputs[1])
+    pale = N.new('ShaderNodeMix'); pale.data_type = 'RGBA'; pale.blend_type = 'SCREEN'
+    pale.inputs[7].default_value = (.35, .7, .3, 1)
+    Lk.new(lm.outputs[0], pale.inputs['Factor']); Lk.new(mix.outputs[2], pale.inputs[6])
+    # glowing rims: where the bulb wall is seen edge-on it is thin and lets the light through, so the outline glows a
+    # brighter yellow-green and the middle stays a deeper green (the look of the classic photographs)
+    lw = N.new('ShaderNodeLayerWeight'); lw.inputs['Blend'].default_value = .45
+    rp = N.new('ShaderNodeMath'); rp.operation = 'POWER'; rp.inputs[1].default_value = 1.6; Lk.new(lw.outputs['Facing'], rp.inputs[0])
+    rk = N.new('ShaderNodeMath'); rk.operation = 'MULTIPLY'; rk.inputs[1].default_value = 1.0; Lk.new(rp.outputs[0], rk.inputs[0])
+    rk2 = N.new('ShaderNodeMath'); rk2.operation = 'MULTIPLY'; Lk.new(rk.outputs[0], rk2.inputs[0]); Lk.new(bulbmask.outputs['Result'], rk2.inputs[1])
+    glow = N.new('ShaderNodeMix'); glow.data_type = 'RGBA'; glow.blend_type = 'MIX'; glow.inputs[7].default_value = (.3, .72, .22, 1)
+    Lk.new(rk2.outputs[0], glow.inputs['Factor']); Lk.new(pale.outputs[2], glow.inputs[6])
+    Lk.new(glow.outputs[2], bsdf.inputs['Base Color'])
+    # a little of that glow as light of its own (light scattered out of the thin rim)
+    em = N.new('ShaderNodeMath'); em.operation = 'MULTIPLY'; em.inputs[1].default_value = .3; Lk.new(rk2.outputs[0], em.inputs[0])
+    Lk.new(glow.outputs[2], bsdf.inputs['Emission Color']); Lk.new(em.outputs[0], bsdf.inputs['Emission Strength'])
+    bump = N.new('ShaderNodeBump'); bump.inputs['Strength'].default_value = .16; bump.inputs['Distance'].default_value = .004
     noise = N.new('ShaderNodeTexNoise'); noise.inputs['Scale'].default_value = 38; noise.inputs['Detail'].default_value = 6
     hsum = N.new('ShaderNodeMath'); hsum.operation = 'MULTIPLY_ADD'; hsum.inputs[1].default_value = .6
     Lk.new(noise.outputs['Fac'], hsum.inputs[0]); Lk.new(sn.outputs[0], hsum.inputs[2])
@@ -126,12 +172,12 @@ def tissue_material():
     # translucent tissue + a wet coat
     bsdf.inputs['Subsurface Weight'].default_value = 1.0
     bsdf.inputs['Subsurface Radius'].default_value = (.5, 1.0, .22)
-    bsdf.inputs['Subsurface Scale'].default_value = .38
+    bsdf.inputs['Subsurface Scale'].default_value = .5
     bsdf.inputs['Roughness'].default_value = .45
     bsdf.inputs['IOR'].default_value = 1.38
-    bsdf.inputs['Specular IOR Level'].default_value = .35
-    bsdf.inputs['Coat Weight'].default_value = .3
-    bsdf.inputs['Coat Roughness'].default_value = .16
+    bsdf.inputs['Specular IOR Level'].default_value = .2
+    bsdf.inputs['Coat Weight'].default_value = .18
+    bsdf.inputs['Coat Roughness'].default_value = .22
     return m
 
 mat = tissue_material()
@@ -142,18 +188,18 @@ mat = tissue_material()
 col = bpy.data.collections.new('tentacles'); scene.collection.children.link(col)
 variants = []
 for k in range(18):
-    L = rnd.uniform(1.7, 2.5); rs = rnd.uniform(.16, .21); rb = rnd.uniform(.46, .6)
+    L = rnd.uniform(1.5, 2.9); rs = rnd.uniform(.15, .2); rb = rnd.uniform(.44, .58)
     variants.append((L, rs, rb))
 meshes = {}
 placed = []
 cx, cy = 0.0, 4.0
 attempts = 0
-while len(placed) < 1400 and attempts < 60000:
+while len(placed) < 3400 and attempts < 160000:
     attempts += 1
-    x = rnd.uniform(-17, 17); y = rnd.uniform(-7, 18)
-    d = math.hypot((x - cx) / 1.4, y - cy)
+    x = rnd.uniform(-22, 22); y = rnd.uniform(-7, 18)
+    d = math.hypot((x - cx) / 1.7, y - cy)
     if d > 14: continue
-    if any((x - px) ** 2 + (y - py) ** 2 < .95 ** 2 for px, py, _ in placed): continue
+    if any((x - px) ** 2 + (y - py) ** 2 < .74 ** 2 for px, py, _ in placed): continue
     z = 1.6 * math.cos(min(d / 14, 1) * math.pi / 2) ** 1.5  # domed oral disc
     placed.append((x, y, z))
 for idx, (x, y, z) in enumerate(placed):
@@ -161,7 +207,7 @@ for idx, (x, y, z) in enumerate(placed):
     out_dir = math.atan2(y - cy, x - cx)
     lean = rnd.uniform(.08, .32); ld = out_dir + rnd.uniform(-.8, .8)
     key = (vi, round(lean, 2), round(ld % math.tau, 1))
-    me = make_tentacle(f't{idx}', L * rnd.uniform(.92, 1.08), rs, rb, lean, ld)
+    me = make_tentacle(f't{idx}', L * rnd.uniform(.85, 1.15), rs, rb * rnd.uniform(.92, 1.08), lean, ld, random.Random(rnd.random()))
     me.materials.append(mat)
     ob = bpy.data.objects.new(f't{idx}', me); col.objects.link(ob)
     ob.location = (x, y, z)
@@ -169,9 +215,9 @@ for idx, (x, y, z) in enumerate(placed):
 
 # the oral disc / column under the tentacles (only glimpsed in the deep gaps)
 bpy.ops.mesh.primitive_uv_sphere_add(radius=1, location=(cx, cy, -1.2), segments=64, ring_count=32)
-disc = bpy.context.active_object; disc.scale = (21, 15.5, 2.8)
+disc = bpy.context.active_object; disc.scale = (26, 15.5, 2.8)
 dm = bpy.data.materials.new('disc'); dm.use_nodes = True
-db = dm.node_tree.nodes['Principled BSDF']; db.inputs['Base Color'].default_value = (.02, .035, .012, 1); db.inputs['Roughness'].default_value = .6
+db = dm.node_tree.nodes['Principled BSDF']; db.inputs['Base Color'].default_value = (.004, .01, .003, 1); db.inputs['Roughness'].default_value = .6
 disc.data.materials.append(dm)
 
 # ---------------------------------------------------------------- scale reference: a clownfish photo in the bed
@@ -199,7 +245,7 @@ cam_data.dof.focus_distance = (target - cam.location).length - 1.0
 cam_data.dof.aperture_fstop = 3.2
 
 world = bpy.data.worlds.new('water'); scene.world = world; world.use_nodes = True
-bg = world.node_tree.nodes['Background']; bg.inputs['Color'].default_value = (.004, .022, .018, 1); bg.inputs['Strength'].default_value = 1.0
+bg = world.node_tree.nodes['Background']; bg.inputs['Color'].default_value = (.001, .006, .004, 1); bg.inputs['Strength'].default_value = 1.0
 
 def area(name, loc, rot, size, energy, color):
     ld = bpy.data.lights.new(name, 'AREA'); ld.shape = 'DISK'; ld.size = size; ld.energy = energy; ld.color = color
@@ -207,8 +253,8 @@ def area(name, loc, rot, size, energy, color):
     return ob
 # sunlight from above through the water (soft, slightly cyan), a back light behind the bed (light through the bulbs),
 # and a weak fill from the camera side
-area('sun', (4, 2, 20), (0, 0, 0), 12, 7000, (.85, 1.0, .88))
-area('back', (0, 26, 8), (math.radians(-72), 0, 0), 16, 8000, (.8, 1.0, .7))
+area('sun', (4, 2, 20), (0, 0, 0), 16, 2400, (.85, 1.0, .88))
+area('back', (0, 26, 8), (math.radians(-72), 0, 0), 16, 22000, (.8, 1.0, .75))
 area('fill', (-4, -10, 6), (math.radians(60), 0, math.radians(-20)), 8, 220, (.7, .9, 1.0))
 
 # ---------------------------------------------------------------- render
@@ -224,7 +270,7 @@ scene.cycles.samples = SAMPLES
 scene.cycles.use_denoising = True
 scene.cycles.max_bounces = 8; scene.cycles.transmission_bounces = 8
 scene.render.resolution_x = 1920; scene.render.resolution_y = 1080; scene.render.resolution_percentage = int(RES * 100)
-scene.view_settings.view_transform = 'AgX'; scene.view_settings.look = 'AgX - Medium High Contrast'
+scene.view_settings.view_transform = 'AgX'; scene.view_settings.look = 'AgX - Punchy'
 scene.render.image_settings.file_format = 'PNG'
 scene.render.filepath = OUT
 scene.frame_set(FRAME)
