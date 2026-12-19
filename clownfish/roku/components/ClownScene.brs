@@ -166,7 +166,7 @@ function newFish(i as integer) as object
       p.uri = m.sheetUri[si] : p.width = sh.w : p.height = sh.h : p.visible = false
       ps.Push(p)
     end for
-    f.wins.Push({w: w, ps: ps, p: ps[0], sheet: -1, cell: -1, cw: -1, ch: -1})
+    f.wins.Push({w: w, ps: ps, p: ps[0], sheet: -1, cell: -1, cw: -1, ch: -1, on: true})
   end for
   pickTarget(f)
   return f
@@ -234,7 +234,12 @@ sub setWin(win as object, cell as integer, op as float)
     win.w.translation = [-c[5], -c[6]]
     win.cell = cell
   end if
-  win.p.opacity = op
+  ' a view that contributes almost nothing isn't drawn at all (each one costs its full area in fill)
+  show = op > 0.04
+  if show <> win.on then
+    win.on = show : win.w.visible = show
+  end if
+  if show then win.p.opacity = op
 end sub
 
 sub drawFish(f as object)
@@ -254,18 +259,39 @@ sub drawFish(f as object)
   nH = m.fm.nH : nF = m.fm.nF
   hf = f.h / m.TAU * nH : h0 = Int(hf) : a = hf - h0 : h0 = h0 mod nH : h1 = (h0 + 1) mod nH
   ff = f.ph / m.TAU * nF : f0 = Int(ff) : b = ff - f0 : f0 = f0 mod nF : f1 = (f0 + 1) mod nF
-  ' four views stacked: the "over" opacities that give weights (1-a)(1-b), a(1-b), (1-a)b, ab on opaque pixels
-  w0 = (1 - a) * (1 - b) : w1 = a * (1 - b) : w2 = (1 - a) * b : w3 = a * b
-  s1 = w0 + w1 : s2 = s1 + w2
-  o1 = 0.0 : if s1 > 0.0001 then o1 = w1 / s1
-  o2 = 0.0 : if s2 > 0.0001 then o2 = w2 / s2
-  setWin(f.wins[0], h0 * nF + f0, 1.0)
-  setWin(f.wins[1], h1 * nF + f0, o1)
-  setWin(f.wins[2], h0 * nF + f1, o2)
-  setWin(f.wins[3], h1 * nF + f1, w3)
+  ' up to four views (two headings x two swim frames), weights (1-a)(1-b), a(1-b), (1-a)b, ab. Views under 4% are
+  ' dropped (each costs its full area in fill) and the rest renormalised; the heaviest is drawn as the opaque base and
+  ' each further one "over" it at w / (sum of weights so far), which gives each its weight on opaque pixels
+  cells = [h0 * nF + f0, h1 * nF + f0, h0 * nF + f1, h1 * nF + f1]
+  ws = [(1 - a) * (1 - b), a * (1 - b), (1 - a) * b, a * b]
+  order = [0, 1, 2, 3]
+  for i = 1 to 3        ' sort by weight, heaviest first (insertion sort of 4)
+    j = i
+    while j > 0
+      if ws[order[j]] <= ws[order[j - 1]] then exit while
+      t0 = order[j] : order[j] = order[j - 1] : order[j - 1] = t0 : j = j - 1
+    end while
+  end for
+  acc = 0.0
+  for i = 0 to 3
+    k4 = order[i] : wk = ws[k4]
+    if wk < 0.04 and i > 0 then
+      setWin(f.wins[i], cells[k4], 0.0)
+    else
+      acc = acc + wk
+      op = 1.0 : if i > 0 then op = wk / acc
+      setWin(f.wins[i], cells[k4], op)
+    end if
+  end for
   ' nearer fish are larger and clearer; further ones smaller and greener
   zk = 0.62 + 0.38 * cl(f.z / K, 0, 1.1)
-  s = zk * m.fm.scale
+  ' perspective: higher on screen is further from the camera (meta.persp: distance = a + b * y)
+  yk = 1.0
+  if m.meta.DoesExist("persp") then
+    pp = m.meta.persp
+    yk = cl(pp.dref / (pp.a + pp.b * f.y), 0.55, 1.35)
+  end if
+  s = zk * yk * m.fm.scale
   f.g.scale = [s, s]
   f.g.rotation = f.pitch
   f.g.translation = [f.x, f.y]

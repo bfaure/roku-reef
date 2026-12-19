@@ -17,6 +17,8 @@ SEED = arg('--seed', 1, int); FRAME = arg('--frame', 0, int); SAVE = arg('--save
 DIST = arg('--dist', 18.0, float)          # camera distance to the focus point (18: ~14 bulbs across the frame)
 FISH = arg('--fish', '')                  # path to a clownfish cut-out: placed in the bed at true scale, for scale
 FISH_L = arg('--fish-len', 3.4, float)    # its length in bulb-diameter units (real: ~3-5 bulbs; the classic photo ~2)
+MODE = arg('--mode', 'beauty')          # beauty | index | backdrop | cutouts (the TV bake, see tools/bake_anemone.py)
+BAKE = arg('--bake', '/tmp/anemone_bake')  # bake directory (selection.json in, renders out)
 SPRITES = arg('--sprites', '')            # directory: render single tentacles on transparent film instead of the bed
 NSPR = arg('--count', 24, int); SPR_RES = arg('--sprite-res', '360x560')
 rnd = random.Random(SEED)
@@ -212,7 +214,7 @@ if not SPRITES:
         key = (vi, round(lean, 2), round(ld % math.tau, 1))
         me = make_tentacle(f't{idx}', L * rnd.uniform(.85, 1.15), rs, rb * rnd.uniform(.92, 1.08), lean, ld, random.Random(rnd.random()))
         me.materials.append(mat)
-        ob = bpy.data.objects.new(f't{idx}', me); col.objects.link(ob)
+        ob = bpy.data.objects.new(f't{idx}', me); col.objects.link(ob); ob.pass_index = idx + 1
         ob.location = (x, y, z)
         ob.rotation_euler = (rnd.uniform(-.06, .06) - .1, rnd.uniform(-.06, .06), rnd.uniform(0, math.tau))
 
@@ -305,6 +307,75 @@ if SPRITES:
         bpy.data.objects.remove(ob, do_unlink=True)
     json.dump(info, open(os.path.join(SPRITES, 'sprites.json'), 'w'))
     print('wrote', NSPR, 'sprites to', SPRITES)
+elif MODE == 'index':
+    # every tentacle in a flat colour that encodes its number (r = idx % 64, g = idx // 64, in steps of 4/255), no
+    # lens blur, no anti-aliasing: counting the pixels of each colour says how much of each tentacle is visible
+    from bpy_extras.object_utils import world_to_camera_view
+    im_ = bpy.data.materials.new('index'); im_.use_nodes = True; N = im_.node_tree.nodes; Lk = im_.node_tree.links; N.clear()
+    o_ = N.new('ShaderNodeOutputMaterial'); em = N.new('ShaderNodeEmission'); oi = N.new('ShaderNodeObjectInfo')
+    md = N.new('ShaderNodeMath'); md.operation = 'MODULO'; md.inputs[1].default_value = 64
+    dv = N.new('ShaderNodeMath'); dv.operation = 'DIVIDE'; dv.inputs[1].default_value = 64
+    fl_ = N.new('ShaderNodeMath'); fl_.operation = 'FLOOR'
+    r4 = N.new('ShaderNodeMath'); r4.operation = 'MULTIPLY'; r4.inputs[1].default_value = 4 / 255
+    g4 = N.new('ShaderNodeMath'); g4.operation = 'MULTIPLY'; g4.inputs[1].default_value = 4 / 255
+    cmb = N.new('ShaderNodeCombineColor')
+    Lk.new(oi.outputs['Object Index'], md.inputs[0]); Lk.new(md.outputs[0], r4.inputs[0]); Lk.new(r4.outputs[0], cmb.inputs[0])
+    Lk.new(oi.outputs['Object Index'], dv.inputs[0]); Lk.new(dv.outputs[0], fl_.inputs[0]); Lk.new(fl_.outputs[0], g4.inputs[0]); Lk.new(g4.outputs[0], cmb.inputs[1])
+    Lk.new(cmb.outputs[0], em.inputs['Color']); Lk.new(em.outputs[0], o_.inputs['Surface'])
+    for ob in col.objects: ob.data.materials[0] = im_
+    blk = bpy.data.materials.new('black'); blk.use_nodes = True; bn = blk.node_tree.nodes; bn.clear()
+    bo = bn.new('ShaderNodeOutputMaterial'); be = bn.new('ShaderNodeEmission'); be.inputs['Strength'].default_value = 0
+    blk.node_tree.links.new(be.outputs[0], bo.inputs['Surface']); disc.data.materials[0] = blk
+    bg.inputs['Strength'].default_value = 0
+    scene.cycles.samples = 1; scene.cycles.use_denoising = False; scene.cycles.filter_width = .01
+    cam_data.dof.use_dof = False
+    scene.view_settings.view_transform = 'Raw'; scene.view_settings.look = 'None'; scene.render.dither_intensity = 0
+    scene.render.resolution_percentage = 100
+    os.makedirs(BAKE, exist_ok=True)
+    scene.render.filepath = os.path.join(BAKE, 'index.png'); bpy.ops.render.render(write_still=True)
+    # each tentacle's screen geometry: base (the sway pivot), bulb centre, distance from the camera
+    W_, H_ = scene.render.resolution_x, scene.render.resolution_y
+    info = {}
+    for ob in col.objects:
+        me_ = ob.data; sl = me_.attributes['s'].data
+        bulb = [ob.matrix_world @ v.co for v, a_ in zip(me_.vertices, sl) if .7 < a_.value < .92]
+        bc = sum(bulb, Vector()) / max(1, len(bulb))
+        b = world_to_camera_view(scene, cam, ob.matrix_world.translation); c = world_to_camera_view(scene, cam, bc)
+        info[ob.pass_index - 1] = {'base': [b.x * W_, (1 - b.y) * H_], 'bulb': [c.x * W_, (1 - c.y) * H_], 'dist': (bc - cam.location).length}
+    json.dump(info, open(os.path.join(BAKE, 'tentacles.json'), 'w'))
+    print('wrote index render and tentacles.json')
+elif MODE in ('backdrop', 'cutouts'):
+    from bpy_extras.object_utils import world_to_camera_view
+    _selj = json.load(open(os.path.join(BAKE, 'selection.json'))); sel = set(_selj['selected']); boxsel = _selj['boxes']
+    obs = {ob.pass_index - 1: ob for ob in col.objects}
+    scene.render.resolution_percentage = 100
+    W_, H_ = scene.render.resolution_x, scene.render.resolution_y
+    if MODE == 'backdrop':
+        # the bed under the surface tentacles: those are hidden from the camera but still cast their shadows
+        for i in sel: obs[i].visible_camera = False
+        scene.render.filepath = os.path.join(BAKE, 'backdrop.png'); bpy.ops.render.render(write_still=True)
+        print('wrote backdrop')
+    else:
+        # each surface tentacle alone (everything else invisible to the camera but still lighting and shadowing it),
+        # on transparent film, cropped to its own box: exactly how it looks in the full render
+        scene.render.film_transparent = True; scene.render.image_settings.color_mode = 'RGBA'
+        for ob in col.objects: ob.visible_camera = False
+        disc.visible_camera = False
+        boxes = {}
+        only = arg('--only', '')
+        todo = sorted(sel) if not only else [int(v) for v in only.split(',')]
+        for i in todo:
+            ob = obs[i]; ob.visible_camera = True
+            # crop box (pixels, top-left origin) from the selection: what's visible of it plus a margin for its sway
+            bx0, by0, bx1, by1 = boxsel[str(i)]
+            x0, x1, y0, y1 = bx0 / W_, bx1 / W_, 1 - by1 / H_, 1 - by0 / H_
+            scene.render.use_border = True; scene.render.use_crop_to_border = True
+            scene.render.border_min_x, scene.render.border_max_x, scene.render.border_min_y, scene.render.border_max_y = x0, x1, y0, y1
+            scene.render.filepath = os.path.join(BAKE, 'cut', f'c{i:04d}.png'); bpy.ops.render.render(write_still=True)
+            boxes[i] = [round(x0 * W_), round((1 - y1) * H_), round(x1 * W_), round((1 - y0) * H_)]
+            ob.visible_camera = False
+            print('cutout', i, flush=True)
+        json.dump(boxes, open(os.path.join(BAKE, 'boxes%s.json' % ('_' + only.replace(',', '_') if only else '')), 'w'))
 else:
     scene.render.filepath = OUT
     scene.frame_set(FRAME)
