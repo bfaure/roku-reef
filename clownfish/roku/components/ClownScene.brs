@@ -107,6 +107,19 @@ function cl(v as float, a as float, b as float) as float
   return v
 end function
 
+' total pixel area of the visible tentacle sprites, in screens (the TV blends every pixel of every sprite)
+function visibleArea() as float
+  a = 0.0
+  for each l in m.layers
+    if l.g.visible then
+      for each it in l.items
+        a = a + it.p.width * it.p.height
+      end for
+    end if
+  end for
+  return a / 2073600.0
+end function
+
 function countVisible() as integer
   n = 0
   for each l in m.layers
@@ -125,10 +138,11 @@ end function
 
 ' ---------------------------------------------------------------------------- benchmark steps
 ' 0 backdrop only, 1..K the first k layers, K+1 everything plus the fish; then it stays on the full scene
+' (BrightScript names are case-insensitive: a loop variable k would overwrite K)
 sub applyBench()
   K = m.layers.Count()
-  for k = 0 to K - 1
-    m.layers[k].g.visible = (m.bench >= k + 1)
+  for li = 0 to K - 1
+    m.layers[li].g.visible = (m.bench >= li + 1)
   end for
   for each f in m.fish
     f.g.visible = (m.bench >= K + 1)
@@ -144,7 +158,7 @@ function newFish(i as integer) as object
   f.wins = []
   ' each window holds one Poster per sheet and shows only the one it needs: setting a Poster's uri to another sheet
   ' makes the TV decode that whole sheet again (measured: several 2048 px reloads a second), toggling visibility doesn't
-  for k = 0 to 3
+  for wi = 0 to 3
     w = f.g.createChild("Group")
     ps = []
     for si = 0 to m.sheetUri.Count() - 1
@@ -320,7 +334,7 @@ sub printStats()
   if m.bench >= 0 and m.panel <> invalid then
     K = m.layers.Count()
     what = "backdrop only"
-    if m.bench >= 1 and m.bench <= K then what = "+ layer " + Str(m.bench).Trim() + " (" + Str(countVisible()).Trim() + " tentacles)"
+    if m.bench >= 1 and m.bench <= K then what = "+ layer " + Str(m.bench).Trim() + " (" + Str(countVisible()).Trim() + " tentacles, " + Str(Int(visibleArea() * 10) / 10).Trim() + " screens of pixels)"
     if m.bench > K then what = "+ 4 fish"
     m.benchLines.Push("step " + Str(m.bench).Trim() + " " + what + ": " + msg)
     m.label.text = m.benchLines.Join(Chr(10))
