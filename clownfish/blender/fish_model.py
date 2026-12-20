@@ -17,7 +17,11 @@ def arg(name, default, cast=str):
 HERE = os.path.dirname(os.path.abspath(__file__)); FD = os.path.join(HERE, 'fish')
 OUT = arg('--out', '/tmp/fish.png'); HEAD = [float(v) for v in arg('--headings', '0,45,90,135,180,225,270,315').split(',')]
 PHASE = arg('--phase', 0.0, float); AMP = arg('--amp', .07, float); PECT = arg('--pect', 1.0, float)
-BEND = arg('--bend', 0.0, float)    # turn pose: the body curved into a C (+: into a turn to the fish's right, i.e. heading increasing)
+BEND = arg('--bend', 0.0, float)    # (old) turn pose: the body curved into a C (+: into a turn to the fish's right)
+# turn poses, as a fish actually turns: --pose C (wind-up: head and tail both swing to the inside, the body curls into
+# a C, inside pectoral flared as a brake/pivot, outside one folded) or S (power stroke: the head still points in, the
+# tail whips across to the outside); --dir +1 = turning to the fish's right (heading increasing), -1 = to its left
+POSE = arg('--pose', ''); TDIR = arg('--dir', 1.0, float)
 CW, CH = [int(v) for v in arg('--cell', '480x320').split('x')]; SAMPLES = arg('--samples', 64, int)
 
 bpy.ops.wm.read_factory_settings(use_empty=True)
@@ -118,7 +122,19 @@ def pose(phase):
     # turning: a C-bend about the middle of the body (head and tail both swing toward the inside of the turn, the
     # tail more), on top of the swim wave; the body length along the curve is kept roughly constant by pulling the
     # ends in a little
-    if BEND:
+    if POSE:
+        inside = -TDIR      # lateral (model Y) direction of the inside of the turn: a right turn curls toward -Y
+        c = u - .38
+        if POSE == 'C':
+            # a C: everything ahead of the pivot (~38% back) swings in with the head, everything behind with the tail
+            shape = (c * c) * np.where(c < 0, 1.6, 1.15)
+            off = off * .3 + inside * LEN * .62 * shape
+        else:
+            # an S: the front stays curved in, the rear (tail and peduncle) is flung out to the other side
+            front = np.where(c < 0, c * c * 1.6, 0) ; rear = np.clip(u - .45, 0, None) ** 1.7
+            off = off * .2 + inside * LEN * (.45 * front - 1.15 * rear)
+        co[:, 0] += np.sign(co[:, 0]) * -LEN * .045 * (c * c)
+    elif BEND:
         c = u - .4
         off = off - BEND * LEN * (.55 * c * c * (1 + .8 * (c > 0)))
         co[:, 0] += np.sign(co[:, 0]) * -abs(BEND) * LEN * .05 * (c * c)
@@ -128,6 +144,10 @@ def pose(phase):
         # rowing: the fin swings out from the body and back once per swim cycle, the two sides half a stroke apart
         # (two strokes per cycle looked like a hummingbird's wings)
         a = math.radians(28 + 18 * PECT * math.sin(ph + (0 if side < 0 else math.pi)))
+        if POSE:
+            # turning: the fin on the inside of the turn flares out (brake and pivot), the outside one tucks in
+            ins = (side == -TDIR)
+            a = math.radians((68 if ins else 14) if POSE == 'C' else (45 if ins else 30))
         ob.rotation_euler = (0, 0, -side * a)
 
 # ---------------------------------------------------------------- camera & light (as in the anemone scene)

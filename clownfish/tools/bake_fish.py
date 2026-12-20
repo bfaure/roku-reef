@@ -12,7 +12,7 @@ BLENDER = '/Applications/Blender.app/Contents/MacOS/Blender'
 def opt(name, default): return sys.argv[sys.argv.index(name) + 1] if name in sys.argv else default
 NH, NF = int(opt('--headings', 16)), int(opt('--frames', 16)); CELL = opt('--cell', '290x262'); SAMPLES = opt('--samples', 96)
 BEND = .5   # the turn poses: body curved into a C, one each way
-NT, TCELL = int(opt('--turn-headings', 72)), opt('--turn-cell', '200x210')   # turn views: every 5 degrees, at lower resolution (seen only mid-turn)
+NT, TCELL = int(opt('--turn-headings', 36)), opt('--turn-cell', '200x210')   # turn poses every 10 degrees, at lower resolution (seen only mid-turn)
 TW, TH = [int(v) for v in TCELL.split('x')]
 TILT = float(opt('--tilt', 0))   # the most the TV tilts a fish (rad); sheet gaps are sized for it. 0: fish are never rotated
 CW, CH = [int(v) for v in CELL.split('x')]
@@ -26,7 +26,8 @@ runs = []
 if '--pack-only' not in sys.argv and '--turn-only' not in sys.argv:
     runs += [(f'f{f:02d}', ['--headings', heads, '--cell', CELL, '--phase', str(f / NF)]) for f in range(NF)]
 if '--pack-only' not in sys.argv and '--swim-only' not in sys.argv:
-    runs += [(f't{k}', ['--headings', theads, '--cell', TCELL, '--phase', '0', '--bend', str(v)]) for k, v in ((0, -BEND), (1, BEND))]
+    # the two phases of a turn (C wind-up, S power stroke), each for both turn directions
+    runs += [(f't{st}{k}', ['--headings', theads, '--cell', TCELL, '--phase', '0', '--pose', st, '--dir', str(d)]) for st in ('C', 'S') for k, d in ((0, -1), (1, 1))]
 for tag, extra in runs:
     # one Blender run per swim frame (or turn pose) renders all the headings for it
     subprocess.run([BLENDER, '-b', '-P', os.path.join(ROOT, 'blender', 'fish_model.py'), '--', '--out', f'{TMP}/{tag}.png',
@@ -35,10 +36,11 @@ for tag, extra in runs:
     print(f'{tag} rendered', flush=True)
 # pack: cell order = heading * NF + frame (what ClownScene.brs expects)
 views = []
-# order: swim frames (heading * NF + frame), then the turn views (NH * NF + side * NT + turn heading; side 0 = turning
-# left, i.e. heading decreasing). Each crop keeps the fish centre as its anchor.
+# order: swim frames (heading * NF + frame), then the turn poses (NH * NF + (pose * 2 + side) * NT + turn heading;
+# pose 0 = C wind-up, 1 = S power stroke; side 0 = turning left, i.e. heading decreasing). Each crop keeps the fish
+# centre as its anchor.
 def fname(tag, deg): return f'{TMP}/{tag}_h{int(deg):03d}.png'
-src = [(fname(f'f{f:02d}', h * 360 / NH), CW, CH) for h in range(NH) for f in range(NF)] + [(fname(f't{k}', h * 360 / NT), TW, TH) for k in (0, 1) for h in range(NT)]
+src = [(fname(f'f{f:02d}', h * 360 / NH), CW, CH) for h in range(NH) for f in range(NF)] + [(fname(f't{st}{k}', h * 360 / NT), TW, TH) for st in ('C', 'S') for k in (0, 1) for h in range(NT)]
 for path, CW_, CH_ in src:
         im = Image.open(path).convert('RGBA')
         bb = im.getchannel('A').point(lambda v: 255 if v > 3 else 0).getbbox() or (0, 0, 2, 2)
@@ -82,7 +84,7 @@ side_w = CW * .78
 hw = [cells[h * NF][3] for h in range(NH)]
 # pxu: pixels per world unit in the renders (orthographic: the fish model is 3.4 units long, framed 1.28x that)
 # tk: how much bigger a turn view is drawn than a swim view (it was rendered at lower resolution)
-meta['fish'] = dict(sheets=sheet_meta, cells=cells, nH=NH, nF=NF, nT=NT, tk=round(CW / TW, 4), beat=1.7, tilt=TILT, hw=hw, pxu=round(CW / (3.4 * 1.28), 3), scale=round(1920 / 4.5 / side_w, 3))
+meta['fish'] = dict(sheets=sheet_meta, cells=cells, nH=NH, nF=NF, nT=NT, poses=2, tk=round(CW / TW, 4), beat=1.7, tilt=TILT, hw=hw, pxu=round(CW / (3.4 * 1.28), 3), scale=round(1920 / 4.5 / side_w, 3))
 json.dump(meta, open(meta_p, 'w'), separators=(',', ':'))
 tex = sum(s['w'] * s['h'] * 4 for s in sheet_meta) / 1048576
 print(f'{len(views)} views in {len(sheets)} sheets, {tex:.1f} MB of textures; display scale {meta["fish"]["scale"]}')

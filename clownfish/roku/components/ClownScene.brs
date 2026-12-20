@@ -188,7 +188,7 @@ function newFish(i as integer) as object
   an = m.meta.anchors[Int(Rnd(0) * m.meta.anchors.Count())]
   f = {i: i, X: an[0] + rr(-1, 1), Y: an[1] + rr(-1, 1), Z: an[2] + rr(0.2, 0.9), h: rr(0, m.TAU), v: 0.0, vz: 0.0, ph: rr(0, m.TAU)}
   f.tX = f.X : f.tY = f.Y : f.tZ = f.Z : f.timer = 0.0 : f.hover = 0.0 : f.tint = -1 : f.slot = -1
-  f.tT = -1.0 : f.h0 = f.h : f.tE = 0.0 : f.tDur = 0.3
+  f.tT = -1.0 : f.h0 = f.h : f.tE = 0.0 : f.tDur = 0.3 : f.boost = 1.0 : f.phSet = true : f.turnWait = 0.0
   f.hd = Int(f.h / m.TAU * m.meta.fish.nH + 0.5) mod m.meta.fish.nH : f.hp = f.hd : f.ht = 1.0
   f.sx = 960.0 : f.sy = 540.0 : f.sk = 1.0 : f.dist = 20.0
   f.g = m.world.createChild("Group")
@@ -243,26 +243,57 @@ sub updFish(f as object, dt as float)
   ' turning, the way clownfish do it: hold a heading, then turn in one quick flick (eased in and out) when the target
   ' is more than ~12 degrees off. A slow, steady swivel showed each rendered view for several frames (robotic); a
   ' flick passes a new view nearly every frame. Hovering fish turn too, at a gentler pace.
+  ' a turn has the phases of a real one (the TV shows the matching poses, see drawFish): a wind-up where the fish
+  ' slows and curls into a C, which swings the head round (most of the rotation), a power stroke where the tail whips
+  ' across and drives it forward out of the turn, and a recovery back to normal swimming
+  spdK = 1.0 : f.boost = 1.0
   if f.tT >= 0 then
     f.tT = f.tT + dt / f.tDur
-    k = cl(f.tT, 0, 1) : k = k * k * (3 - 2 * k)
+    p = cl(f.tT, 0, 1)
+    q = cl(p / 0.75, 0, 1) : k = q * q * (3 - 2 * q)
     f.h = f.h0 + f.tE * k
+    if p < 0.2 then
+      spdK = 1 - 0.7 * p / 0.2
+    else if p < 0.45 then
+      spdK = 0.3
+    else if p < 0.6 then
+      spdK = 0.3 + 1.4 * (p - 0.45) / 0.15
+    else if p < 0.85 then
+      spdK = 1.7 - 0.7 * (p - 0.6) / 0.25
+    end if
+    if p > 0.55 then f.boost = 1.6
+    if p > 0.7 and not f.phSet then
+      f.phSet = true : f.ph = 3.03 : if f.tE > 0 then f.ph = 6.17
+    end if
     if f.tT >= 1 then f.tT = -1.0
-    want = want * 0.6
   else if d > 0.2 then
     th = atan2(-dy, dx)
     e = th - f.h
     if e > 3.14159 then e = e - m.TAU
     if e < -3.14159 then e = e + m.TAU
-    if Abs(e) > 0.21 and (f.hover <= 0 or Abs(e) > 1.2) then
-      f.h0 = f.h : f.tE = e : f.tT = 0.0
-      f.tDur = cl(0.16 + Abs(e) / 3.14159 * 0.4, 0.18, 0.56)
-      if f.hover > 0 then f.tDur = f.tDur * 1.6
+    ' turns start on the tail beat, when the tail is already on the inside of the turn (as real fish time them), so
+    ' the swimming pose and the C wind-up pose are nearly the same shape where one fades into the other.
+    ' Swim cycle phase with the tail fully to the fish's right (model -Y): 3.03; to its left: 6.17.
+    phIn = 6.17 : if e > 0 then phIn = 3.03
+    dph = f.ph - phIn
+    if dph > 3.14159 then dph = dph - m.TAU
+    if dph < -3.14159 then dph = dph + m.TAU
+    if Abs(e) > 0.21 and (f.hover <= 0 or Abs(e) > 1.2) then f.turnWait = f.turnWait + dt else f.turnWait = 0.0
+    if Abs(e) > 0.21 and (f.hover <= 0 or Abs(e) > 1.2) and (Abs(dph) < 0.5 or f.turnWait > 0.35) then
+      f.h0 = f.h : f.tE = e : f.tT = 0.0 : f.phSet = false : f.turnWait = 0.0
+      f.tDur = cl(0.3 + Abs(e) / 3.14159 * 0.45, 0.34, 0.75)
+      if f.hover > 0 then f.tDur = f.tDur * 1.5
     end if
   end if
   if f.h < 0 then f.h = f.h + m.TAU
   if f.h >= m.TAU then f.h = f.h - m.TAU
-  f.v = f.v + (want - f.v) * cl(dt * 1.5, 0, 1)
+  ' during a turn the speed follows the turn's phases (slow in the wind-up, a burst from the power stroke), quickly
+  if f.tT >= 0 then
+    wv = want : if wv < 0.35 then wv = 0.35
+    f.v = f.v + (wv * spdK - f.v) * cl(dt * 5, 0, 1)
+  else
+    f.v = f.v + (want - f.v) * cl(dt * 1.5, 0, 1)
+  end if
   ' forward along the heading (nearly level: the climb is at most a gentle angle of the forward speed)
   f.X = f.X + Cos(f.h) * f.v * dt
   f.Y = f.Y - Sin(f.h) * f.v * dt
@@ -271,7 +302,7 @@ sub updFish(f as object, dt as float)
   f.Z = f.Z + f.vz * dt
   if f.hover > 0 then f.Z = f.Z + Sin(m.T * 2.3 + f.i) * 0.06 * dt
   ef = cl(f.v / 0.9, 0, 1)
-  f.ph = f.ph + m.TAU * m.fm.beat * (0.45 + 0.75 * ef) * dt
+  f.ph = f.ph + m.TAU * m.fm.beat * (0.45 + 0.75 * ef) * f.boost * dt
   if f.ph >= m.TAU then f.ph = f.ph - m.TAU
 end sub
 
@@ -347,27 +378,31 @@ sub drawFish(f as object)
   hw = m.fm.hw : wT = hw[h0] * (1 - a) + hw[h1] * a
   sxd = wT / hw[f.hd] : sxp = wT / hw[f.hp]
   ff = f.ph / m.TAU * nF : f0 = Int(ff) : b = ff - f0 : f0 = f0 mod nF : f1 = (f0 + 1) mod nF
-  ' turning: a separate set of views every 5 degrees (meta nT), with the body bent into the turn, rendered at lower
-  ' resolution (drawn tk times larger: in a quick turn nobody sees the difference). With 22.5 degrees between the
-  ' swimming views a turn only changed picture every few frames; through these it changes every frame. The fish fades
-  ' into them over the first 15% of the turn and back out over the last 15%.
-  tw = 0.0 : tc0 = 0 : tc1 = 0 : ta = 0.0
+  ' turning: the turn poses (every 10 degrees, rendered at lower resolution: drawn tk times larger). The C wind-up
+  ' fades in over the first 8% of the turn and hands over to the S power stroke at 40-47% (the tail whip), which gives
+  ' way to the normal swimming views at 72-82% (the swim cycle is set to match the S pose there, see updFish)
+  wPc = 0.0 : wPs = 0.0 : tc = [0, 0, 0, 0] : ta = 0.0
   if f.tT >= 0 then
-    tw = cl(f.tT / 0.15, 0, 1) : tw2 = cl((1 - f.tT) / 0.15, 0, 1) : if tw2 < tw then tw = tw2
-    nT = m.fm.nT : tb = nH * nF : if f.tE > 0 then tb = tb + nT
-    tf = f.h / m.TAU * nT : ti = Int(tf) : ta = tf - ti : ti = ti mod nT
-    tc0 = tb + ti : tc1 = tb + (ti + 1) mod nT
+    p = cl(f.tT, 0, 1)
+    wPc = cl(p / 0.08, 0, 1) * (1 - cl((p - 0.4) / 0.07, 0, 1))
+    wPs = cl((p - 0.4) / 0.07, 0, 1) * (1 - cl((p - 0.72) / 0.1, 0, 1))
+    nT = m.fm.nT : side = 0 : if f.tE > 0 then side = 1
+    ' the nearest turn view only: the fish rotates ~10-12 degrees a frame mid-turn, so it's a new picture every frame;
+    ' blending two neighbours showed a doubled tail (in the power stroke the tail swings far between them)
+    tf = f.h / m.TAU * nT : ti = Int(tf + 0.5) mod nT : ta = 0.0 : ti2 = ti
+    tb = nH * nF
+    tc = [tb + side * nT + ti, tb + side * nT + ti2, tb + (2 + side) * nT + ti, tb + (2 + side) * nT + ti2]
   end if
-  ' candidate views: (new / old heading) x (swim frame f0 / f1), and the two nearest turn views; the four heaviest are
-  ' drawn, views under 4% dropped and the rest renormalised: the heaviest as the opaque base, each further one "over"
-  ' it at w / (sum of weights so far), which gives each its weight on opaque pixels
-  t = f.ht : sw = 1 - tw : tk = m.fm.tk
-  cells = [f.hd * nF + f0, f.hd * nF + f1, f.hp * nF + f0, f.hp * nF + f1, tc0, tc1]
-  sxs = [sxd, sxd, sxp, sxp, tk, tk]
-  sya = [1.0, 1.0, 1.0, 1.0, tk, tk]
-  ws = [sw * t * (1 - b), sw * t * b, sw * (1 - t) * (1 - b), sw * (1 - t) * b, tw * (1 - ta), tw * ta]
-  order = [0, 1, 2, 3, 4, 5]
-  for i = 1 to 5        ' sort by weight, heaviest first
+  ' candidate views: (new / old heading) x (swim frame f0 / f1), and the two nearest of each turn pose; the four
+  ' heaviest are drawn, views under 4% dropped and the rest renormalised: the heaviest as the opaque base, each further
+  ' one "over" it at w / (sum of weights so far), which gives each its weight on opaque pixels
+  t = f.ht : sw = cl(1 - wPc - wPs, 0, 1) : tk = m.fm.tk
+  cells = [f.hd * nF + f0, f.hd * nF + f1, f.hp * nF + f0, f.hp * nF + f1, tc[0], tc[1], tc[2], tc[3]]
+  sxs = [sxd, sxd, sxp, sxp, tk, tk, tk, tk]
+  sya = [1.0, 1.0, 1.0, 1.0, tk, tk, tk, tk]
+  ws = [sw * t * (1 - b), sw * t * b, sw * (1 - t) * (1 - b), sw * (1 - t) * b, wPc * (1 - ta), wPc * ta, wPs * (1 - ta), wPs * ta]
+  order = [0, 1, 2, 3, 4, 5, 6, 7]
+  for i = 1 to 7        ' sort by weight, heaviest first
     j = i
     while j > 0
       if ws[order[j]] <= ws[order[j - 1]] then exit while
