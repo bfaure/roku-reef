@@ -213,7 +213,7 @@ function newFish(i as integer) as object
   an = m.meta.anchors[Int(Rnd(0) * m.meta.anchors.Count())]
   f = {i: i, X: an[0] + rr(-1, 1), Y: an[1] + rr(-1, 1), Z: an[2] + rr(0.2, 0.9), h: rr(0, m.TAU), v: 0.0, vz: 0.0, ph: rr(0, m.TAU)}
   f.tX = f.X : f.tY = f.Y : f.tZ = f.Z : f.timer = 0.0 : f.hover = 0.0 : f.tint = -1 : f.slot = -1 : f.legK = 1.0
-  f.tT = -1.0 : f.h0 = f.h : f.tE = 0.0 : f.tDur = 0.3 : f.boost = 1.0 : f.phSet = true : f.turnWait = 0.0 : f.hPrev = f.h : f.hph = rr(0, m.TAU) : f.dom = -1
+  f.tT = -1.0 : f.h0 = f.h : f.tE = 0.0 : f.tDur = 0.3 : f.boost = 1.0 : f.phSet = true : f.turnWait = 0.0 : f.hPrev = f.h : f.hph = rr(0, m.TAU) : f.dom = -1 : f.mode = "swim" : f.mt = 1.0
   f.hd = Int(f.h / m.TAU * m.meta.fish.nH + 0.5) mod m.meta.fish.nH : f.hp = f.hd : f.ht = 1.0
   f.sx = 960.0 : f.sy = 540.0 : f.sk = 1.0 : f.dist = 20.0
   f.g = m.world.createChild("Group")
@@ -378,6 +378,19 @@ sub updFish(f as object, dt as float)
   ' the hover cycle (small, quick tail movements and fin sculling) runs at its own steady beat
   f.hph = f.hph + m.TAU * m.fm.hoverBeat * dt
   if f.hph >= m.TAU then f.hph = f.hph - m.TAU
+  ' swimming <-> hovering is one quick (0.15 s) switch, not a blend by speed: the two cycles run at different rates,
+  ' so blending them showed the tail in two places at once. At the switch the incoming cycle starts at the outgoing
+  ' one's phase (same tail position), and the two stay locked together until the switch is done. Different speeds to
+  ' switch down and up, so a fish at an in-between speed doesn't flicker between them.
+  if f.mode = "swim" and f.tT < 0 and f.v < 0.3 then
+    f.mode = "hover" : f.mt = 0.0 : f.hph = f.ph
+  else if f.mode = "hover" and (f.v > 0.42 or f.tT >= 0) then
+    f.mode = "swim" : f.mt = 0.0 : f.ph = f.hph
+  end if
+  if f.mt < 1 then
+    f.mt = cl(f.mt + dt / 0.15, 0, 1)
+    if f.mode = "hover" then f.ph = f.hph else f.hph = f.ph
+  end if
   if f.ph >= m.TAU then f.ph = f.ph - m.TAU
 end sub
 
@@ -460,7 +473,8 @@ sub drawFish(f as object)
   h0 = Int(hf) : a = hf - h0 : h0 = h0 mod nH : h1 = (h0 + 1) mod nH
   hw = m.fm.hw : wT = hw[h0] * (1 - a) + hw[h1] * a
   sxd = wT / hw[f.hd] : sxp = wT / hw[f.hp]
-  ff = f.ph / m.TAU * nF : f0 = Int(ff) : b = ff - f0 : f0 = f0 mod nF : f1 = (f0 + 1) mod nF
+  ' the nearest swim frame only (40+ poses a second on a 60 Hz screen): blending neighbouring frames showed two tails
+  ff = f.ph / m.TAU * nF : f0 = Int(ff + 0.5) mod nF : b = 0.0 : f1 = f0
   ' turning: the turn poses (every 10 degrees, rendered at lower resolution: drawn tk times larger), on the timeline in
   ' meta.fish.turn: the C wind-up fades in, hands over to the S power stroke (the tail whip), which gives way to the
   ' normal swimming views (the swim cycle is set to match the S pose there, see updFish). Each turn view is stretched
@@ -493,10 +507,9 @@ sub drawFish(f as object)
   ' heaviest are drawn, views under 2% dropped and the rest renormalised: the heaviest as the opaque base, each further
   ' one "over" it at w / (sum of weights so far), which gives each its weight on opaque pixels
   ' a fish that is (nearly) still shows the hover cycle instead of the swim cycle, blended by speed
-  hvW = 0.0
-  if f.tT < 0 then hvW = 1 - cl(f.v / 0.5, 0, 1)
+  hvW = f.mt : if f.mode = "swim" then hvW = 1 - f.mt
   nHF = m.fm.nHF : hbase = nH * nF + 6 * m.fm.nT
-  gf = f.hph / m.TAU * nHF : g0 = Int(gf) : gb = gf - g0 : g0 = g0 mod nHF : g1 = (g0 + 1) mod nHF
+  gf = f.hph / m.TAU * nHF : g0 = Int(gf + 0.5) mod nHF : gb = 0.0 : g1 = g0
   hk = m.fm.hk
   t = f.ht : sw = cl(1 - wPc - wPm - wPs, 0, 1) : tkk = m.fm.tk : swS = sw * (1 - hvW) : swH = sw * hvW
   cells = [f.hd * nF + f0, f.hd * nF + f1, f.hp * nF + f0, f.hp * nF + f1, tc[0], tc[1], tc[2], tc[3], tc[4], tc[5], hbase + f.hd * nHF + g0, hbase + f.hd * nHF + g1, hbase + f.hp * nHF + g0, hbase + f.hp * nHF + g1]
