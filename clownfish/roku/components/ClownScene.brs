@@ -487,12 +487,17 @@ sub drawFish(f as object)
   if f.tT >= 0 then
     p = cl(f.tT, 0, 1) : tl = m.fm.turn
     ' the poses in turn: C wind-up, M mid-whip, S power stroke (each fading into the next)
-    wPc = cl(p / tl.cin, 0, 1) * (1 - cl((p - tl.cma) / (tl.cmb - tl.cma), 0, 1))
-    wPm = cl((p - tl.cma) / (tl.cmb - tl.cma), 0, 1) * (1 - cl((p - tl.msa) / (tl.msb - tl.msa), 0, 1))
-    wPs = cl((p - tl.msa) / (tl.msb - tl.msa), 0, 1) * (1 - cl((p - tl.sa) / (tl.sb - tl.sa), 0, 1))
+    ' each hand-off lasts ~0.045 s (2-3 frames), centred where the timeline puts it: cross-fading two body shapes over
+    ' 8-12 frames at 60 fps showed the tail in two places
+    hwT = 0.0225 / f.tDur
+    mC = (tl.cma + tl.cmb) / 2 : mM = (tl.msa + tl.msb) / 2 : mS = (tl.sa + tl.sb) / 2
+    wPc = cl(p / (2 * hwT), 0, 1) * (1 - cl((p - mC + hwT) / (2 * hwT), 0, 1))
+    wPm = cl((p - mC + hwT) / (2 * hwT), 0, 1) * (1 - cl((p - mM + hwT) / (2 * hwT), 0, 1))
+    wPs = cl((p - mM + hwT) / (2 * hwT), 0, 1) * (1 - cl((p - mS + hwT) / (2 * hwT), 0, 1))
     nT = m.fm.nT : side = 0 : if f.tE > 0 then side = 1
     tf = f.h / m.TAU * nT : ti = Int(tf) : ta = tf - ti : ti = ti mod nT : ti2 = (ti + 1) mod nT
-    bl = cl((6 - dpf * 57.2958) / 3, 0, 1)
+    ' the nearest turn angle only (a blend of neighbours showed a doubled tail; ~36 angles a second is enough)
+    bl = 0.0
     near0 = 0.0 : if ta < 0.5 then near0 = 1.0
     wt0 = (1 - ta) * bl + (1 - bl) * near0 : wt1 = 1 - wt0
     tb = nH * nF : thw = m.fm.thw : tk = m.fm.tk
