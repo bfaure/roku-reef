@@ -46,7 +46,7 @@ sub init()
   end for
   m.dFar = m.items[0].d : m.dNear = m.items[m.items.Count() - 1].d
   m.cam = m.meta.cam
-  m.fishK = 0.85
+  m.fishK = 0.72
   ' fish sheets (each at most screen size: bigger textures may be scaled down on some devices)
   m.fm = m.meta.fish
   m.sheetUri = []
