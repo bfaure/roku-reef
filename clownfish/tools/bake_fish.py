@@ -18,6 +18,10 @@ NT, TCELL = int(opt('--turn-headings', 64)), opt('--turn-cell', '176x186')   # t
 NHF, HCELL, HAMP, HPECT = int(opt('--hover-frames', 10)), opt('--hover-cell', '232x210'), .025, 1.25
 HW, HH = [int(v) for v in HCELL.split('x')]
 POSES = ('C', 'M', 'S')   # wind-up, mid-whip, power stroke
+# where the tail is in its swing for each pose (swim cycle phase, 0..1), so each pose continues the swim pose it comes
+# from / goes to: C (and the entry curls) with the tail on the inside of the turn, M with it crossing the centre
+# line, S (and the exit poses) with it on the outside. dir +1 (turning right): inside is the fish's right.
+PH = {('C', 1): .482, ('C', -1): .982, ('M', 1): .732, ('M', -1): .232, ('S', 1): .982, ('S', -1): .482}
 TW, TH = [int(v) for v in TCELL.split('x')]
 TILT = float(opt('--tilt', 0))   # the most the TV tilts a fish (rad); sheet gaps are sized for it. 0: fish are never rotated
 CW, CH = [int(v) for v in CELL.split('x')]
@@ -32,16 +36,16 @@ if '--pack-only' not in sys.argv and '--turn-only' not in sys.argv:
     runs += [(f'f{f:02d}', ['--headings', heads, '--cell', CELL, '--phase', str(f / NF)]) for f in range(NF)]
 if '--pack-only' not in sys.argv and '--swim-only' not in sys.argv and '--hover-only' not in sys.argv:
     # the two phases of a turn (C wind-up, S power stroke), each for both turn directions
-    runs += [(f't{st}{k}', ['--headings', theads, '--cell', TCELL, '--phase', '0', '--pose', st, '--dir', str(d)]) for st in POSES for k, d in ((0, -1), (1, 1))]
+    runs += [(f't{st}{k}', ['--headings', theads, '--cell', TCELL, '--phase', str(PH[(st, d)]), '--pose', st, '--dir', str(d)]) for st in POSES for k, d in ((0, -1), (1, 1))]
 if '--pack-only' not in sys.argv and '--turn-only' not in sys.argv and '--swim-only' not in sys.argv:
     runs += [(f'v{g:02d}', ['--headings', heads, '--cell', HCELL, '--phase', str(g / NHF), '--amp', str(HAMP), '--pect', str(HPECT)]) for g in range(NHF)]
 # going into and out of a turn: in-between poses at the swimming headings only (turns start and end on them):
 # entry: a quarter, half and three-quarter C; exit: two-thirds and one-third S
-ENTRY, EXIT = (.25, .5, .75), (.66, .33)
+ENTRY, EXIT = (.3, .55, .8), (.66, .33)
 if '--pack-only' not in sys.argv and '--turn-only' not in sys.argv and '--swim-only' not in sys.argv and '--hover-only' not in sys.argv:
-    runs += [(f'e{st}{k}', ['--headings', heads, '--cell', TCELL, '--phase', '0', '--pose', 'C', '--dir', str(d), '--curl', str(c)]) for st, c in enumerate(ENTRY) for k, d in ((0, -1), (1, 1))]
-    runs += [(f'x{st}{k}', ['--headings', heads, '--cell', TCELL, '--phase', '0', '--pose', 'S', '--dir', str(d), '--curl', str(c)]) for st, c in enumerate(EXIT) for k, d in ((0, -1), (1, 1))]
-if '--ends-only' in sys.argv: runs = [(f'e{st}{k}', ['--headings', heads, '--cell', TCELL, '--phase', '0', '--pose', 'C', '--dir', str(d), '--curl', str(c)]) for st, c in enumerate(ENTRY) for k, d in ((0, -1), (1, 1))] + [(f'x{st}{k}', ['--headings', heads, '--cell', TCELL, '--phase', '0', '--pose', 'S', '--dir', str(d), '--curl', str(c)]) for st, c in enumerate(EXIT) for k, d in ((0, -1), (1, 1))]
+    runs += [(f'e{st}{k}', ['--headings', heads, '--cell', TCELL, '--phase', str(PH[('C', d)]), '--pose', 'C', '--dir', str(d), '--curl', str(c)]) for st, c in enumerate(ENTRY) for k, d in ((0, -1), (1, 1))]
+    runs += [(f'x{st}{k}', ['--headings', heads, '--cell', TCELL, '--phase', str(PH[('S', d)]), '--pose', 'S', '--dir', str(d), '--curl', str(c)]) for st, c in enumerate(EXIT) for k, d in ((0, -1), (1, 1))]
+if '--ends-only' in sys.argv: runs = [(f'e{st}{k}', ['--headings', heads, '--cell', TCELL, '--phase', str(PH[('C', d)]), '--pose', 'C', '--dir', str(d), '--curl', str(c)]) for st, c in enumerate(ENTRY) for k, d in ((0, -1), (1, 1))] + [(f'x{st}{k}', ['--headings', heads, '--cell', TCELL, '--phase', str(PH[('S', d)]), '--pose', 'S', '--dir', str(d), '--curl', str(c)]) for st, c in enumerate(EXIT) for k, d in ((0, -1), (1, 1))]
 if '--hover-only' in sys.argv: runs = [r for r in runs if r[0].startswith('v')]
 for tag, extra in runs:
     # one Blender run per swim frame (or turn pose) renders all the headings for it

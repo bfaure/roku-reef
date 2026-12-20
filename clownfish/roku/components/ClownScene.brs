@@ -320,7 +320,9 @@ sub updFish(f as object, dt as float)
   if f.tT >= 0 then
     f.tT = f.tT + dt / f.tDur
     p = cl(f.tT, 0, 1)
-    f.h = f.h0 + f.tE * turnRot(p)
+    ' the fish curls in place first (the in-between curls, ~0.12 s, are at the start direction), then swings round
+    pR = cl((p - 0.12 / f.tDur) / (1 - 0.12 / f.tDur), 0, 1)
+    f.h = f.h0 + f.tE * turnRot(pR)
     if p < 0.25 then
       spdK = 1 - 0.7 * p / 0.25
     else if p < 0.42 then

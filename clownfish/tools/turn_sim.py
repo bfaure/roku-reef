@@ -32,7 +32,7 @@ eB = nH * nF + 6 * nT + nH * nHF
 frames, prev, rows = [], None, []
 for n in range(int(tDur / dt) + 10):
     tT = n * dt / tDur; p = cl(tT, 0, 1); turning = tT < 1
-    h = h0 + E * rot(p)
+    h = h0 + E * rot(cl((p - .12 / tDur) / (1 - .12 / tDur), 0, 1))
     hwT = .0225 / tDur; pxT = .12 / tDur
     mS2 = (TL['sa'] + TL['sb']) / 2 + .08 / tDur
     if turning and p > mS2 and not phSet: phSet = True; ph = 3.03 if E > 0 else 6.17
