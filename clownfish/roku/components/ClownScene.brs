@@ -52,7 +52,7 @@ sub init()
   end for
   m.dFar = m.items[0].d : m.dNear = m.items[m.items.Count() - 1].d
   m.cam = m.meta.cam
-  m.fishK = 0.6
+  m.fishK = 0.52
   ' fish sheets (each at most screen size: bigger textures may be scaled down on some devices)
   m.fm = m.meta.fish
   m.sheetUri = []
@@ -250,9 +250,11 @@ sub pickTarget(f as object)
       tX = an[0] + Cos(a) * rd : tY = an[1] + Sin(a) * rd
       tZ = an[2] + rr(-0.1, 0.7) : if Rnd(0) < 0.2 then tZ = an[2] + rr(0.9, 1.6)
       pp = proj(tX, tY, tZ)
-      ok = pp.x > 170 and pp.x < 1750 and pp.y > 140 and pp.y < 960
+      ok = pp.x > 170 and pp.x < 1750 and pp.y > 140 and pp.y < 960 and pp.k / m.fm.pxu * m.fishK < 1.5
       if ok and m.fish <> invalid then
-        for each g in m.fish
+        ' (index loops: a nested "for each" over m.fish, which onTick is already iterating, ends the outer loop too)
+        for gi = 0 to m.fish.Count() - 1
+          g = m.fish[gi]
           if g.i <> f.i then
             if dist3(tX, tY, tZ, g.X, g.Y, g.Z) < 2.6 or dist3(tX, tY, tZ, g.tX, g.tY, g.tZ) < 2.6 then ok = false
           end if
@@ -281,7 +283,10 @@ sub updFish(f as object, dt as float)
   if f.hover <= 0 then want = cl(d / 1.5, 0, 1) * 1.05 * f.legK
   ' keeping apart: a fish closer than ~2 body widths to another eases away sideways, and one coming up behind another
   ' slows down rather than swimming into it
-  for each g in m.fish
+  ' (index loop: a nested "for each" over m.fish, which onTick is already iterating, would end the outer loop too:
+  ' only the first fish was ever drawn)
+  for gi = 0 to m.fish.Count() - 1
+    g = m.fish[gi]
     if g.i <> f.i then
       ex = f.X - g.X : ey = f.Y - g.Y : ez = f.Z - g.Z : dd = Sqr(ex * ex + ey * ey + ez * ez)
       if dd < 2.4 and dd > 0.01 then
@@ -395,19 +400,27 @@ sub placeFish(f as object)
   end while
   want = lo
   if want = f.slot then return
+  ' step past the tentacles in between one at a time, stopping at the first one that overlaps the fish on screen (it
+  ' waits there until it's clear of that tentacle); all at once, one overlapping tentacle anywhere in the range kept
+  ' the fish in the wrong order for seconds
+  ns = want
   if f.slot >= 0 then
     hwid = m.fm.hw[f.hd] * f.sk * 0.5 + 10 : hh = 110 * f.sk + 10
     fx0 = f.sx - hwid : fx1 = f.sx + hwid : fy0 = f.sy - hh : fy1 = f.sy + hh
-    a = f.slot : b = want : if a > b then a = want : b = f.slot
-    for j = a to b - 1
+    ns = f.slot
+    stp = 1 : if want < f.slot then stp = -1
+    while ns <> want
+      j = ns : if stp < 0 then j = ns - 1
       it = m.items[j]
-      if it.x1 > fx0 and it.x0 < fx1 and it.y1 > fy0 and it.y0 < fy1 then return
-    end for
+      if it.x1 > fx0 and it.x0 < fx1 and it.y1 > fy0 and it.y0 < fy1 then exit while
+      ns = ns + stp
+    end while
+    if ns = f.slot then return
   end if
   par = f.g.getParent()
   if par <> invalid then par.removeChild(f.g)
-  m.slots[want].appendChild(f.g)
-  f.slot = want
+  m.slots[ns].appendChild(f.g)
+  f.slot = ns
 end sub
 
 sub drawFish(f as object)
@@ -577,5 +590,11 @@ sub printStats()
     m.label.text = m.benchLines.Join(Chr(10))
     m.panel.height = 30 + 36 * m.benchLines.Count()
   end if
+  ' where the fish are (debug console): screen position, distance from the camera, drawing slot / tentacles, state
+  for each f in m.fish
+    st = "swim" : if f.hover > 0 then st = "pause"
+    if f.tT >= 0 then st = "turn"
+    print "clown: fish "; f.i; " at"; Int(f.sx); ","; Int(f.sy); " d"; Int(f.dist * 10) / 10; " slot"; f.slot; "/"; m.items.Count(); " "; st; " k"; Int(f.sk * 100) / 100
+  end for
   m.ticks = 0 : m.workMs = 0 : m.statT = 0.0 : m.hMax = 0 : m.hN = 0
 end sub
