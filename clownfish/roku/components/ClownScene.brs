@@ -212,7 +212,7 @@ function newFish(i as integer) as object
   an = m.meta.anchors[Int(Rnd(0) * m.meta.anchors.Count())]
   f = {i: i, X: an[0] + rr(-1, 1), Y: an[1] + rr(-1, 1), Z: an[2] + rr(0.2, 0.9), h: rr(0, m.TAU), v: 0.0, vz: 0.0, ph: rr(0, m.TAU)}
   f.tX = f.X : f.tY = f.Y : f.tZ = f.Z : f.timer = 0.0 : f.hover = 0.0 : f.tint = -1 : f.slot = -1 : f.legK = 1.0
-  f.tT = -1.0 : f.h0 = f.h : f.tE = 0.0 : f.tDur = 0.3 : f.boost = 1.0 : f.phSet = true : f.turnWait = 0.0 : f.hPrev = f.h
+  f.tT = -1.0 : f.h0 = f.h : f.tE = 0.0 : f.tDur = 0.3 : f.boost = 1.0 : f.phSet = true : f.turnWait = 0.0 : f.hPrev = f.h : f.hph = rr(0, m.TAU)
   f.hd = Int(f.h / m.TAU * m.meta.fish.nH + 0.5) mod m.meta.fish.nH : f.hp = f.hd : f.ht = 1.0
   f.sx = 960.0 : f.sy = 540.0 : f.sk = 1.0 : f.dist = 20.0
   f.g = m.world.createChild("Group")
@@ -371,6 +371,9 @@ sub updFish(f as object, dt as float)
   if f.hover > 0 then f.Z = f.Z + Sin(m.T * 2.3 + f.i) * 0.06 * dt
   ef = cl(f.v / 0.9, 0, 1)
   f.ph = f.ph + m.TAU * m.fm.beat * (0.45 + 0.75 * ef) * f.boost * dt
+  ' the hover cycle (small, quick tail movements and fin sculling) runs at its own steady beat
+  f.hph = f.hph + m.TAU * m.fm.hoverBeat * dt
+  if f.hph >= m.TAU then f.hph = f.hph - m.TAU
   if f.ph >= m.TAU then f.ph = f.ph - m.TAU
 end sub
 
@@ -485,13 +488,19 @@ sub drawFish(f as object)
   ' candidate views: (new / old heading) x (swim frame f0 / f1), and the two nearest of each turn pose; the four
   ' heaviest are drawn, views under 2% dropped and the rest renormalised: the heaviest as the opaque base, each further
   ' one "over" it at w / (sum of weights so far), which gives each its weight on opaque pixels
-  t = f.ht : sw = cl(1 - wPc - wPm - wPs, 0, 1) : tkk = m.fm.tk
-  cells = [f.hd * nF + f0, f.hd * nF + f1, f.hp * nF + f0, f.hp * nF + f1, tc[0], tc[1], tc[2], tc[3], tc[4], tc[5]]
-  sxs = [sxd, sxd, sxp, sxp, tsx[0], tsx[1], tsx[2], tsx[3], tsx[4], tsx[5]]
-  sya = [1.0, 1.0, 1.0, 1.0, tkk, tkk, tkk, tkk, tkk, tkk]
-  ws = [sw * t * (1 - b), sw * t * b, sw * (1 - t) * (1 - b), sw * (1 - t) * b, wPc * wt0, wPc * wt1, wPm * wt0, wPm * wt1, wPs * wt0, wPs * wt1]
-  order = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
-  for i = 1 to 9        ' sort by weight, heaviest first
+  ' a fish that is (nearly) still shows the hover cycle instead of the swim cycle, blended by speed
+  hvW = 0.0
+  if f.tT < 0 then hvW = 1 - cl(f.v / 0.3, 0, 1)
+  nHF = m.fm.nHF : hbase = nH * nF + 6 * m.fm.nT
+  gf = f.hph / m.TAU * nHF : g0 = Int(gf) : gb = gf - g0 : g0 = g0 mod nHF : g1 = (g0 + 1) mod nHF
+  hk = m.fm.hk
+  t = f.ht : sw = cl(1 - wPc - wPm - wPs, 0, 1) : tkk = m.fm.tk : swS = sw * (1 - hvW) : swH = sw * hvW
+  cells = [f.hd * nF + f0, f.hd * nF + f1, f.hp * nF + f0, f.hp * nF + f1, tc[0], tc[1], tc[2], tc[3], tc[4], tc[5], hbase + f.hd * nHF + g0, hbase + f.hd * nHF + g1, hbase + f.hp * nHF + g0, hbase + f.hp * nHF + g1]
+  sxs = [sxd, sxd, sxp, sxp, tsx[0], tsx[1], tsx[2], tsx[3], tsx[4], tsx[5], sxd * hk, sxd * hk, sxp * hk, sxp * hk]
+  sya = [1.0, 1.0, 1.0, 1.0, tkk, tkk, tkk, tkk, tkk, tkk, hk, hk, hk, hk]
+  ws = [swS * t * (1 - b), swS * t * b, swS * (1 - t) * (1 - b), swS * (1 - t) * b, wPc * wt0, wPc * wt1, wPm * wt0, wPm * wt1, wPs * wt0, wPs * wt1, swH * t * (1 - gb), swH * t * gb, swH * (1 - t) * (1 - gb), swH * (1 - t) * gb]
+  order = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]
+  for i = 1 to 13       ' sort by weight, heaviest first
     j = i
     while j > 0
       if ws[order[j]] <= ws[order[j - 1]] then exit while

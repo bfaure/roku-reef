@@ -56,9 +56,9 @@ if STAGE in ('all', 'pack'):
     os.makedirs(IMG, exist_ok=True)
     for f in os.listdir(IMG):
         if f.startswith(('ten_', 'cut_', 'bg')): os.remove(os.path.join(IMG, f))
-    # the backdrop is the deep, out-of-focus part of the bed: stored at 1600x900 (the TV scales it to the screen),
-    # which saves 2.5 MB of texture memory for the fish
-    Image.open(os.path.join(BAKE, 'backdrop.png')).convert('RGB').resize((1600, 900), Image.LANCZOS).save(os.path.join(IMG, 'bg.jpg'), quality=93)
+    # the backdrop is the deep, out-of-focus part of the bed: stored at 1440x810 (the TV scales it to the screen),
+    # which saves 3.6 MB of texture memory for the fish
+    Image.open(os.path.join(BAKE, 'backdrop.png')).convert('RGB').resize((1440, 810), Image.LANCZOS).save(os.path.join(IMG, 'bg.jpg'), quality=94)
     rnd = random.Random(int(SEED))
     sel = sorted(selj['selected'], key=lambda i: -info[str(i)]['dist'])      # far -> near
     items = []
