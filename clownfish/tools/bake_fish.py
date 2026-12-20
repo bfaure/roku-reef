@@ -12,7 +12,7 @@ BLENDER = '/Applications/Blender.app/Contents/MacOS/Blender'
 def opt(name, default): return sys.argv[sys.argv.index(name) + 1] if name in sys.argv else default
 NH, NF = int(opt('--headings', 16)), int(opt('--frames', 16)); CELL = opt('--cell', '290x262'); SAMPLES = opt('--samples', 96)
 BEND = .5   # the turn poses: body curved into a C, one each way
-NT, TCELL = int(opt('--turn-headings', 72)), opt('--turn-cell', '200x181')   # turn views: every 5 degrees, at lower resolution (seen only mid-turn)
+NT, TCELL = int(opt('--turn-headings', 72)), opt('--turn-cell', '200x210')   # turn views: every 5 degrees, at lower resolution (seen only mid-turn)
 TW, TH = [int(v) for v in TCELL.split('x')]
 TILT = float(opt('--tilt', 0))   # the most the TV tilts a fish (rad); sheet gaps are sized for it. 0: fish are never rotated
 CW, CH = [int(v) for v in CELL.split('x')]
