@@ -53,6 +53,7 @@ sub init()
   m.dFar = m.items[0].d : m.dNear = m.items[m.items.Count() - 1].d
   m.cam = m.meta.cam
   m.fishK = 0.52
+  m.poseStats = {swim: {n: 0, t: 0.0}, slowing: {n: 0, t: 0.0}, still: {n: 0, t: 0.0}, turn: {n: 0, t: 0.0}}
   ' fish sheets (each at most screen size: bigger textures may be scaled down on some devices)
   m.fm = m.meta.fish
   m.sheetUri = []
@@ -212,7 +213,7 @@ function newFish(i as integer) as object
   an = m.meta.anchors[Int(Rnd(0) * m.meta.anchors.Count())]
   f = {i: i, X: an[0] + rr(-1, 1), Y: an[1] + rr(-1, 1), Z: an[2] + rr(0.2, 0.9), h: rr(0, m.TAU), v: 0.0, vz: 0.0, ph: rr(0, m.TAU)}
   f.tX = f.X : f.tY = f.Y : f.tZ = f.Z : f.timer = 0.0 : f.hover = 0.0 : f.tint = -1 : f.slot = -1 : f.legK = 1.0
-  f.tT = -1.0 : f.h0 = f.h : f.tE = 0.0 : f.tDur = 0.3 : f.boost = 1.0 : f.phSet = true : f.turnWait = 0.0 : f.hPrev = f.h : f.hph = rr(0, m.TAU)
+  f.tT = -1.0 : f.h0 = f.h : f.tE = 0.0 : f.tDur = 0.3 : f.boost = 1.0 : f.phSet = true : f.turnWait = 0.0 : f.hPrev = f.h : f.hph = rr(0, m.TAU) : f.dom = -1
   f.hd = Int(f.h / m.TAU * m.meta.fish.nH + 0.5) mod m.meta.fish.nH : f.hp = f.hd : f.ht = 1.0
   f.sx = 960.0 : f.sy = 540.0 : f.sk = 1.0 : f.dist = 20.0
   f.g = m.world.createChild("Group")
@@ -370,7 +371,10 @@ sub updFish(f as object, dt as float)
   f.Z = f.Z + f.vz * dt
   if f.hover > 0 then f.Z = f.Z + Sin(m.T * 2.3 + f.i) * 0.06 * dt
   ef = cl(f.v / 0.9, 0, 1)
-  f.ph = f.ph + m.TAU * m.fm.beat * (0.45 + 0.75 * ef) * f.boost * dt
+  ' the swimming tail beat never drops below ~1.9 beats a second (16 frames: 30+ poses a second); a fish slowing
+  ' down hands over to the hover cycle (small, quick movements) instead of beating its full tail in slow motion,
+  ' which showed only 12-20 poses a second
+  f.ph = f.ph + m.TAU * m.fm.beat * (1.1 + 0.6 * ef) * f.boost * dt
   ' the hover cycle (small, quick tail movements and fin sculling) runs at its own steady beat
   f.hph = f.hph + m.TAU * m.fm.hoverBeat * dt
   if f.hph >= m.TAU then f.hph = f.hph - m.TAU
@@ -490,7 +494,7 @@ sub drawFish(f as object)
   ' one "over" it at w / (sum of weights so far), which gives each its weight on opaque pixels
   ' a fish that is (nearly) still shows the hover cycle instead of the swim cycle, blended by speed
   hvW = 0.0
-  if f.tT < 0 then hvW = 1 - cl(f.v / 0.3, 0, 1)
+  if f.tT < 0 then hvW = 1 - cl(f.v / 0.5, 0, 1)
   nHF = m.fm.nHF : hbase = nH * nF + 6 * m.fm.nT
   gf = f.hph / m.TAU * nHF : g0 = Int(gf) : gb = gf - g0 : g0 = g0 mod nHF : g1 = (g0 + 1) mod nHF
   hk = m.fm.hk
@@ -507,6 +511,18 @@ sub drawFish(f as object)
       t0 = order[j] : order[j] = order[j - 1] : order[j - 1] = t0 : j = j - 1
     end while
   end for
+  ' measurement: how many distinct poses a second the fish shows, per state (printed with the stats)
+  dom = cells[order[0]]
+  stt = "swim"
+  if f.tT >= 0 then
+    stt = "turn"
+  else if hvW > 0.7 then
+    stt = "still"
+  else if hvW > 0.05 then
+    stt = "slowing"
+  end if
+  ps = m.poseStats[stt] : ps.t = ps.t + m.dt
+  if dom <> f.dom then ps.n = ps.n + 1 : f.dom = dom
   acc = 0.0
   for i = 0 to 3
     k6 = order[i] : wk = ws[k6]
@@ -616,6 +632,20 @@ sub printStats()
     m.benchLines.Push("step " + Str(m.bench).Trim() + " " + what + ": " + msg)
     m.label.text = m.benchLines.Join(Chr(10))
     m.panel.height = 30 + 36 * m.benchLines.Count()
+  end if
+  ' distinct poses a second per state, over all fish (each count is a change of the main picture)
+  pm = "clown: poses/s"
+  for each k in ["swim", "slowing", "still", "turn"]
+    ps = m.poseStats[k]
+    if ps.t > 0.5 then pm = pm + " " + k + Str(Int(ps.n / ps.t * 10) / 10) else pm = pm + " " + k + " -"
+  end for
+  print pm
+  ' meta.debug: show the measurements on screen as well (the debug console doesn't reliably carry them)
+  if m.meta.DoesExist("debug") and m.panel <> invalid then
+    if m.meta.debug then
+      m.panel.visible = true : m.label.text = "STATS " + msg + Chr(10) + pm.Replace("clown: ", "")
+      m.panel.height = 110
+    end if
   end if
   ' where the fish are (debug console): screen position, distance from the camera, drawing slot / tentacles, state
   for each f in m.fish
