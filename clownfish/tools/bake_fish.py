@@ -10,23 +10,25 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 IMG = os.path.join(ROOT, 'roku', 'images'); TMP = '/tmp/clownfish_bake'
 BLENDER = '/Applications/Blender.app/Contents/MacOS/Blender'
 def opt(name, default): return sys.argv[sys.argv.index(name) + 1] if name in sys.argv else default
-NH, NF = int(opt('--headings', 20)), int(opt('--frames', 8)); CELL = opt('--cell', '360x240'); SAMPLES = opt('--samples', 96)
+NH, NF = int(opt('--headings', 16)), int(opt('--frames', 16)); CELL = opt('--cell', '330x220'); SAMPLES = opt('--samples', 96)
+BEND = .5   # the turn poses: body curved into a C, one each way, per heading
 TILT = float(opt('--tilt', 0))   # the most the TV tilts a fish (rad); sheet gaps are sized for it. 0: fish are never rotated
 CW, CH = [int(v) for v in CELL.split('x')]
 heads = ','.join(str(round(h * 360 / NH, 3)) for h in range(NH))
 if '--pack-only' not in sys.argv:
   shutil.rmtree(TMP, ignore_errors=True); os.makedirs(TMP)
-for f in (range(NF) if '--pack-only' not in sys.argv else []):
-    # one Blender run per swim frame renders all the headings for it
-    subprocess.run([BLENDER, '-b', '-P', os.path.join(ROOT, 'blender', 'fish_model.py'), '--', '--out', f'{TMP}/f{f:02d}.png',
-                    '--headings', heads, '--phase', str(f / NF), '--cell', CELL, '--samples', str(SAMPLES)],
+runs = [(f'f{f:02d}', ['--phase', str(f / NF)]) for f in range(NF)] + [(f'b{k}', ['--phase', '0', '--bend', str(v)]) for k, v in ((0, -BEND), (1, BEND))]
+for tag, extra in (runs if '--pack-only' not in sys.argv else []):
+    # one Blender run per swim frame (or turn pose) renders all the headings for it
+    subprocess.run([BLENDER, '-b', '-P', os.path.join(ROOT, 'blender', 'fish_model.py'), '--', '--out', f'{TMP}/{tag}.png',
+                    '--headings', heads, '--cell', CELL, '--samples', str(SAMPLES), *extra],
                    check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    print(f'frame {f + 1}/{NF} rendered', flush=True)
+    print(f'{tag} rendered', flush=True)
 # pack: cell order = heading * NF + frame (what ClownScene.brs expects)
 views = []
-for h in range(NH):
-    for f in range(NF):
-        im = Image.open(f'{TMP}/f{f:02d}_h{int(h * 360 / NH):03d}.png').convert('RGBA')
+# order: swim frames (heading * NF + frame), then the turn poses (NH * NF + heading * 2 + side; side 0 = turning left)
+for h, tag in [(h, f'f{f:02d}') for h in range(NH) for f in range(NF)] + [(h, f'b{k}') for h in range(NH) for k in (0, 1)]:
+        im = Image.open(f'{TMP}/{tag}_h{int(h * 360 / NH):03d}.png').convert('RGBA')
         bb = im.getchannel('A').point(lambda v: 255 if v > 3 else 0).getbbox() or (0, 0, 2, 2)
         x0, y0, x1, y1 = max(0, bb[0] - 2), max(0, bb[1] - 2), min(CW, bb[2] + 2), min(CH, bb[3] + 2)
         views.append((im.crop((x0, y0, x1, y1)), CW // 2 - x0, CH // 2 - y0))
@@ -40,12 +42,16 @@ def new_sheet():
     global cur, X, Y, rowH
     cur = Image.new('RGBA', (SW, SH), (0, 0, 0, 0)); sheets.append(cur); X = Y = G; rowH = 0
 new_sheet()
-for im, ax, ay in views:
+# shelf packing, tallest views first (rows of similar height waste less), cells keep their view order
+order = sorted(range(len(views)), key=lambda i: -views[i][0].size[1])
+cells = [None] * len(views)
+for vi in order:
+    im, ax, ay = views[vi]
     w, h = im.size
     # 6 px apart: the TV scales the fish up, and filtering would otherwise pull in a neighbouring view's edge
     if X + w + G > SW: X = G; Y += rowH + 2 * G; rowH = 0
     if Y + h + G > SH: new_sheet()
-    cur.paste(im, (X, Y)); cells.append([len(sheets) - 1, X, Y, w, h, ax, ay]); X += w + 2 * G; rowH = max(rowH, h)
+    cur.paste(im, (X, Y)); cells[vi] = [len(sheets) - 1, X, Y, w, h, ax, ay]; X += w + 2 * G; rowH = max(rowH, h)
 for f in os.listdir(IMG):
     if f.startswith('fish_'): os.remove(os.path.join(IMG, f))
 sheet_meta = []
@@ -57,7 +63,8 @@ meta_p = os.path.join(IMG, 'meta.json'); meta = json.load(open(meta_p))
 side_w = CW * .78
 # hw: each heading's view width (frame 0): the TV stretches the two views it blends to the in-between width
 hw = [cells[h * NF][3] for h in range(NH)]
-meta['fish'] = dict(sheets=sheet_meta, cells=cells, nH=NH, nF=NF, beat=1.7, tilt=TILT, hw=hw, scale=round(1920 / 4.5 / side_w, 3))
+# pxu: pixels per world unit in the renders (orthographic: the fish model is 3.4 units long, framed 1.28x that)
+meta['fish'] = dict(sheets=sheet_meta, cells=cells, nH=NH, nF=NF, bend=True, beat=1.7, tilt=TILT, hw=hw, pxu=round(CW / (3.4 * 1.28), 3), scale=round(1920 / 4.5 / side_w, 3))
 json.dump(meta, open(meta_p, 'w'), separators=(',', ':'))
 tex = sum(s['w'] * s['h'] * 4 for s in sheet_meta) / 1048576
 print(f'{len(views)} views in {len(sheets)} sheets, {tex:.1f} MB of textures; display scale {meta["fish"]["scale"]}')

@@ -22,7 +22,11 @@ sub init()
   m.bg = m.world.createChild("Poster")
   m.bg.uri = img(m.meta.bg) : m.bg.width = m.W : m.bg.height = m.H
   m.wait.Push(m.bg)
-  ' tentacle layers
+  ' tentacle layers (back -> front). After every tentacle image there's an empty Group: an insertion point, so a fish
+  ' can be drawn at any depth, between any two tentacles (m.slots[k]: just in front of the k nearest-but-one... i.e.
+  ' after the k farthest tentacles; slot 0 is behind them all)
+  m.slots = [m.world.createChild("Group")]
+  m.items = []
   m.layers = []
   for each L in m.meta.layers
     g = m.world.createChild("Group")
@@ -34,11 +38,15 @@ sub init()
       p.scaleRotateCenter = [it.px, it.py]
       p.rotation = it.a0
       m.wait.Push(p)
-      items.Push({p: p, x: it.x, y: it.y, a0: it.a0, amp: it.amp, ph: it.ph, rot: it.a0, bend: 0.0})
+      ent = {p: p, x: it.x, y: it.y, a0: it.a0, amp: it.amp, ph: it.ph, rot: it.a0, bend: 0.0, d: it.d, x0: it.x - it.px, y0: it.y - it.py, x1: it.x - it.px + it.w, y1: it.y - it.py + it.h}
+      items.Push(ent) : m.items.Push(ent)
+      m.slots.Push(g.createChild("Group"))
     end for
     m.layers.Push({g: g, items: items})
   end for
-  m.front = m.world.createChild("Group")   ' fish in front of every layer
+  m.dFar = m.items[0].d : m.dNear = m.items[m.items.Count() - 1].d
+  m.cam = m.meta.cam
+  m.fishK = 0.85
   ' fish sheets (each at most screen size: bigger textures may be scaled down on some devices)
   m.fm = m.meta.fish
   m.sheetUri = []
@@ -157,11 +165,26 @@ sub applyBench()
 end sub
 
 ' ---------------------------------------------------------------------------- fish
+' The fish live in the same 3D space as the tentacles (world units; Z up, Y away from the camera) and are projected
+' with the camera the anemone was rendered with (meta.cam), so a fish swimming toward the camera moves down the screen
+' and grows, exactly as its picture shows. They swim nearly level (clownfish barely climb or dive, and the pictures are
+' rendered level), from bulb to bulb (meta.anchors: the visible tentacles' bulbs), sometimes hovering among them.
+' Heading h: 0 = facing right (+X), pi/2 = facing the camera (-Y), the order of the rendered views.
+function proj(X as float, Y as float, Z as float) as object
+  c = m.cam.c : dx = X - c[0] : dy = Y - c[1] : dz = Z - c[2]
+  zc = dx * m.cam.f[0] + dy * m.cam.f[1] + dz * m.cam.f[2]
+  if zc < 0.5 then zc = 0.5
+  k = m.cam.focal / zc
+  return {x: 960 + k * (dx * m.cam.r[0] + dy * m.cam.r[1] + dz * m.cam.r[2]), y: 540 - k * (dx * m.cam.u[0] + dy * m.cam.u[1] + dz * m.cam.u[2]), k: k, d: Sqr(dx * dx + dy * dy + dz * dz)}
+end function
+
 function newFish(i as integer) as object
-  f = {i: i, x: rr(300, 1620), y: rr(250, 830), z: rr(1.5, m.layers.Count() - 0.3), h: rr(0, m.TAU), v: 0.0, ph: rr(0, m.TAU)}
-  f.tx = f.x : f.ty = f.y : f.tz = f.z : f.timer = 0.0 : f.hover = 0.0 : f.pitch = 0.0 : f.li = -2 : f.tint = -1
+  an = m.meta.anchors[Int(Rnd(0) * m.meta.anchors.Count())]
+  f = {i: i, X: an[0] + rr(-1, 1), Y: an[1] + rr(-1, 1), Z: an[2] + rr(0.2, 0.9), h: rr(0, m.TAU), v: 0.0, vz: 0.0, ph: rr(0, m.TAU)}
+  f.tX = f.X : f.tY = f.Y : f.tZ = f.Z : f.timer = 0.0 : f.hover = 0.0 : f.tint = -1 : f.slot = -1
   f.tT = -1.0 : f.h0 = f.h : f.tE = 0.0 : f.tDur = 0.3
   f.hd = Int(f.h / m.TAU * m.meta.fish.nH + 0.5) mod m.meta.fish.nH : f.hp = f.hd : f.ht = 1.0
+  f.sx = 960.0 : f.sy = 540.0 : f.sk = 1.0 : f.dist = 20.0
   f.g = m.world.createChild("Group")
   f.wins = []
   ' each window holds one Poster per sheet and shows only the one it needs: setting a Poster's uri to another sheet
@@ -181,32 +204,36 @@ function newFish(i as integer) as object
   return f
 end function
 
+' next place to swim to: beside or just above a bulb near where the fish is, that's well inside the screen
 sub pickTarget(f as object)
-  K = m.layers.Count()
-  f.tx = cl(f.x + rr(-700, 700), 160, 1760)
-  f.ty = cl(f.y + rr(-300, 300), 180, 900)
-  r = Rnd(0)
-  if r < 0.15 then
-    f.tz = rr(0.6, 1.4)
-  else if r < 0.4 then
-    f.tz = rr(K - 0.2, K + 0.4)
-  else
-    f.tz = rr(1.6, K - 0.3)
-  end if
-  f.timer = rr(3, 9)
+  ans = m.meta.anchors
+  for tries = 1 to 12
+    an = ans[Int(Rnd(0) * ans.Count())]
+    dxa = an[0] - f.X : dya = an[1] - f.Y
+    if dxa * dxa + dya * dya < 49 or tries > 8 then
+      a = rr(0, m.TAU) : r = an[3] * rr(1.1, 2.2)
+      tX = an[0] + Cos(a) * r : tY = an[1] + Sin(a) * r
+      tZ = an[2] + rr(-0.1, 0.7) : if Rnd(0) < 0.2 then tZ = an[2] + rr(0.9, 1.6)
+      pp = proj(tX, tY, tZ)
+      if pp.x > 170 and pp.x < 1750 and pp.y > 140 and pp.y < 960 then
+        f.tX = tX : f.tY = tY : f.tZ = tZ
+        exit for
+      end if
+    end if
+  end for
+  f.timer = rr(4, 10)
   f.hover = 0.0
-  if Rnd(0) < 0.35 then f.hover = rr(1.5, 4)
+  if Rnd(0) < 0.4 then f.hover = rr(1.5, 4.5)
 end sub
 
-' heading h: 0 = facing right, pi/2 = facing the camera, pi = facing left, 3pi/2 = facing away (the sheet's order)
 sub updFish(f as object, dt as float)
   f.timer = f.timer - dt
   if f.hover > 0 then f.hover = f.hover - dt
-  dx = f.tx - f.x : dy = f.ty - f.y : dz = (f.tz - f.z) * 260
-  d = Sqr(dx * dx + dz * dz)
-  if f.timer < 0 or (d < 40 and Abs(dy) < 40) then pickTarget(f)
+  dx = f.tX - f.X : dy = f.tY - f.Y : dz = f.tZ - f.Z
+  d = Sqr(dx * dx + dy * dy)
+  if f.timer < 0 or (d < 0.25 and Abs(dz) < 0.25) then pickTarget(f)
   want = 0.0
-  if f.hover <= 0 then want = cl(d / 200, 0, 1) * 130
+  if f.hover <= 0 then want = cl(d / 1.5, 0, 1) * 1.05
   ' turning, the way clownfish do it: hold a heading, then turn in one quick flick (eased in and out) when the target
   ' is more than ~12 degrees off. A slow, steady swivel showed each rendered view for several frames (robotic); a
   ' flick passes a new view nearly every frame. Hovering fish turn too, at a gentler pace.
@@ -215,27 +242,29 @@ sub updFish(f as object, dt as float)
     k = cl(f.tT, 0, 1) : k = k * k * (3 - 2 * k)
     f.h = f.h0 + f.tE * k
     if f.tT >= 1 then f.tT = -1.0
-  else if d > 20 then
-    th = atan2(dz, dx)
+    want = want * 0.6
+  else if d > 0.2 then
+    th = atan2(-dy, dx)
     e = th - f.h
     if e > 3.14159 then e = e - m.TAU
     if e < -3.14159 then e = e + m.TAU
     if Abs(e) > 0.21 and (f.hover <= 0 or Abs(e) > 1.2) then
       f.h0 = f.h : f.tE = e : f.tT = 0.0
-      f.tDur = cl(0.14 + Abs(e) / 3.14159 * 0.36, 0.16, 0.5)
-      if f.hover > 0 then f.tDur = f.tDur * 1.8
+      f.tDur = cl(0.16 + Abs(e) / 3.14159 * 0.4, 0.18, 0.56)
+      if f.hover > 0 then f.tDur = f.tDur * 1.6
     end if
   end if
   if f.h < 0 then f.h = f.h + m.TAU
   if f.h >= m.TAU then f.h = f.h - m.TAU
   f.v = f.v + (want - f.v) * cl(dt * 1.5, 0, 1)
-  f.x = f.x + Cos(f.h) * f.v * dt
-  f.z = cl(f.z + Sin(f.h) * f.v * dt / 260, 0.3, m.layers.Count() + 0.5)
-  vy = cl(dy * 0.6, -60, 60)
-  if f.hover > 0 then vy = vy + Sin(m.T * 3.1 + f.i) * 12
-  f.y = f.y + vy * dt
-  f.pitch = f.pitch + (cl(-vy / 400, -m.fm.tilt, m.fm.tilt) * Cos(f.h) - f.pitch) * cl(dt * 3, 0, 1)
-  ef = cl(f.v / 120, 0, 1)
+  ' forward along the heading (nearly level: the climb is at most a gentle angle of the forward speed)
+  f.X = f.X + Cos(f.h) * f.v * dt
+  f.Y = f.Y - Sin(f.h) * f.v * dt
+  wantVz = cl(dz * 0.8, -0.22 * f.v - 0.05, 0.22 * f.v + 0.05)
+  f.vz = f.vz + (wantVz - f.vz) * cl(dt * 2, 0, 1)
+  f.Z = f.Z + f.vz * dt
+  if f.hover > 0 then f.Z = f.Z + Sin(m.T * 2.3 + f.i) * 0.06 * dt
+  ef = cl(f.v / 0.9, 0, 1)
   f.ph = f.ph + m.TAU * m.fm.beat * (0.45 + 0.75 * ef) * dt
   if f.ph >= m.TAU then f.ph = f.ph - m.TAU
 end sub
@@ -266,20 +295,38 @@ sub setWin(win as object, cell as integer, op as float, sx as float)
   if show then win.p.opacity = op
 end sub
 
-sub drawFish(f as object)
-  K = m.layers.Count()
-  ' which group: inside layer floor(z) (after its tentacles) or in front of everything
-  li = Int(f.z) : if li > K - 1 then li = K
-  if li <> f.li then
-    par = f.g.getParent()
-    if par <> invalid then par.removeChild(f.g)
-    if li >= K then
-      m.front.appendChild(f.g)
-    else
-      m.layers[li].g.appendChild(f.g)
-    end if
-    f.li = li
+' where the fish belongs in the drawing order: after every tentacle that is farther from the camera than it is.
+' It only moves there when none of the tentacles it would pass over overlaps it on screen, so it never pops from in
+' front of a tentacle to behind it (or back) in one frame; it waits until it's clear.
+sub placeFish(f as object)
+  n = m.items.Count()
+  lo = 0 : hi = n          ' first item nearer than the fish (items are sorted far -> near)
+  while lo < hi
+    mid = Int((lo + hi) / 2)
+    if m.items[mid].d > f.dist then lo = mid + 1 else hi = mid
+  end while
+  want = lo
+  if want = f.slot then return
+  if f.slot >= 0 then
+    hwid = m.fm.hw[f.hd] * f.sk * 0.5 + 10 : hh = 110 * f.sk + 10
+    fx0 = f.sx - hwid : fx1 = f.sx + hwid : fy0 = f.sy - hh : fy1 = f.sy + hh
+    a = f.slot : b = want : if a > b then a = want : b = f.slot
+    for j = a to b - 1
+      it = m.items[j]
+      if it.x1 > fx0 and it.x0 < fx1 and it.y1 > fy0 and it.y0 < fy1 then return
+    end for
   end if
+  par = f.g.getParent()
+  if par <> invalid then par.removeChild(f.g)
+  m.slots[want].appendChild(f.g)
+  f.slot = want
+end sub
+
+sub drawFish(f as object)
+  pp = proj(f.X, f.Y, f.Z)
+  f.sx = pp.x : f.sy = pp.y : f.dist = pp.d
+  f.sk = pp.k / m.fm.pxu * m.fishK
+  placeFish(f)
   nH = m.fm.nH : nF = m.fm.nF
   ' heading: the nearest rendered view, stretched horizontally to the fish's exact in-between length (meta hw: each
   ' view's width), so its outline changes every frame; when the nearest view changes, the old one fades out over two
@@ -294,15 +341,22 @@ sub drawFish(f as object)
   hw = m.fm.hw : wT = hw[h0] * (1 - a) + hw[h1] * a
   sxd = wT / hw[f.hd] : sxp = wT / hw[f.hp]
   ff = f.ph / m.TAU * nF : f0 = Int(ff) : b = ff - f0 : f0 = f0 mod nF : f1 = (f0 + 1) mod nF
-  ' up to four views (new and old heading x two swim frames). Views under 4% are dropped (each costs its full area in
-  ' fill) and the rest renormalised; the heaviest is drawn as the opaque base and each further one "over" it at
+  ' turning: the body bends into a C toward the inside of the turn, most at mid-turn (the bent pose of each heading)
+  bw = 0.0 : bs = 0
+  if f.tT >= 0 and m.fm.DoesExist("bend") then
+    bw = Sin(cl(f.tT, 0, 1) * 3.14159) * 0.9
+    if f.tE > 0 then bs = 1
+  end if
+  nb = nH * nF
+  ' candidate views: (new / old heading) x (swim frame f0 / f1 / turn pose); the four heaviest are drawn, views under
+  ' 4% dropped and the rest renormalised: the heaviest as the opaque base, each further one "over" it at
   ' w / (sum of weights so far), which gives each its weight on opaque pixels
   t = f.ht
-  cells = [f.hd * nF + f0, f.hd * nF + f1, f.hp * nF + f0, f.hp * nF + f1]
-  sxs = [sxd, sxd, sxp, sxp]
-  ws = [t * (1 - b), t * b, (1 - t) * (1 - b), (1 - t) * b]
-  order = [0, 1, 2, 3]
-  for i = 1 to 3        ' sort by weight, heaviest first (insertion sort of 4)
+  cells = [f.hd * nF + f0, f.hd * nF + f1, nb + f.hd * 2 + bs, f.hp * nF + f0, f.hp * nF + f1, nb + f.hp * 2 + bs]
+  sxs = [sxd, sxd, sxd, sxp, sxp, sxp]
+  ws = [t * (1 - bw) * (1 - b), t * (1 - bw) * b, t * bw, (1 - t) * (1 - bw) * (1 - b), (1 - t) * (1 - bw) * b, (1 - t) * bw]
+  order = [0, 1, 2, 3, 4, 5]
+  for i = 1 to 5        ' sort by weight, heaviest first
     j = i
     while j > 0
       if ws[order[j]] <= ws[order[j - 1]] then exit while
@@ -311,34 +365,25 @@ sub drawFish(f as object)
   end for
   acc = 0.0
   for i = 0 to 3
-    k4 = order[i] : wk = ws[k4]
+    k6 = order[i] : wk = ws[k6]
     if wk < 0.04 and i > 0 then
-      setWin(f.wins[i], cells[k4], 0.0, 1.0)
+      setWin(f.wins[i], cells[k6], 0.0, 1.0)
     else
       acc = acc + wk
       op = 1.0 : if i > 0 then op = wk / acc
-      setWin(f.wins[i], cells[k4], op, sxs[k4])
+      setWin(f.wins[i], cells[k6], op, sxs[k6])
     end if
   end for
-  ' nearer fish are larger and clearer; further ones smaller and greener
-  zk = 0.62 + 0.38 * cl(f.z / K, 0, 1.1)
-  ' perspective: higher on screen is further from the camera (meta.persp: distance = a + b * y)
-  yk = 1.0
-  if m.meta.DoesExist("persp") then
-    pp = m.meta.persp
-    yk = cl(pp.dref / (pp.a + pp.b * f.y), 0.55, 1.35)
-  end if
-  s = zk * yk * m.fm.scale
-  f.g.scale = [s, s]
-  f.g.rotation = f.pitch
-  f.g.translation = [f.x, f.y]
-  t = Int(cl(f.z / K, 0, 1) * 3.99)
-  tints = ["0x8FB09AFF", "0xB4CCBBFF", "0xD8E6DCFF", "0xFFFFFFFF"]
-  if t <> f.tint then
-    f.tint = t
+  f.g.scale = [f.sk, f.sk]
+  f.g.translation = [f.sx, f.sy]
+  ' further fish are seen through more water: a little greener and dimmer
+  tq = Int(cl((f.dist - m.dNear) / (m.dFar - m.dNear + 0.01), 0, 1) * 3.99)
+  tints = ["0xFFFFFFFF", "0xE6EEE8FF", "0xCCDCD2FF", "0xB4CABCFF"]
+  if tq <> f.tint then
+    f.tint = tq
     for each w in f.wins
       for each p in w.ps
-        p.blendColor = tints[t]
+        p.blendColor = tints[tq]
       end for
     end for
   end if

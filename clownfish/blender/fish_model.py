@@ -17,6 +17,7 @@ def arg(name, default, cast=str):
 HERE = os.path.dirname(os.path.abspath(__file__)); FD = os.path.join(HERE, 'fish')
 OUT = arg('--out', '/tmp/fish.png'); HEAD = [float(v) for v in arg('--headings', '0,45,90,135,180,225,270,315').split(',')]
 PHASE = arg('--phase', 0.0, float); AMP = arg('--amp', .07, float); PECT = arg('--pect', 1.0, float)
+BEND = arg('--bend', 0.0, float)    # turn pose: the body curved into a C (+: into a turn to the fish's right, i.e. heading increasing)
 CW, CH = [int(v) for v in arg('--cell', '480x320').split('x')]; SAMPLES = arg('--samples', 64, int)
 
 bpy.ops.wm.read_factory_settings(use_empty=True)
@@ -114,6 +115,13 @@ def pose(phase):
     u = np.clip((NOSE_X - (co[:, 0] / K + PW / 2)) / NOSE_X, 0, 1.2)
     env = np.clip((u - .3) / .7, 0, 1) ** 1.5
     off = AMP * LEN * env * np.sin(ph - 4.6 * u)
+    # turning: a C-bend about the middle of the body (head and tail both swing toward the inside of the turn, the
+    # tail more), on top of the swim wave; the body length along the curve is kept roughly constant by pulling the
+    # ends in a little
+    if BEND:
+        c = u - .4
+        off = off - BEND * LEN * (.55 * c * c * (1 + .8 * (c > 0)))
+        co[:, 0] += np.sign(co[:, 0]) * -abs(BEND) * LEN * .05 * (c * c)
     co[:, 1] += off
     body.data.vertices.foreach_set('co', co.astype(np.float32).ravel()); body.data.update()
     for ob, side, th in fins:

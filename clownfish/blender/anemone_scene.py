@@ -341,8 +341,14 @@ elif MODE == 'index':
         bulb = [ob.matrix_world @ v.co for v, a_ in zip(me_.vertices, sl) if .7 < a_.value < .92]
         bc = sum(bulb, Vector()) / max(1, len(bulb))
         b = world_to_camera_view(scene, cam, ob.matrix_world.translation); c = world_to_camera_view(scene, cam, bc)
-        info[ob.pass_index - 1] = {'base': [b.x * W_, (1 - b.y) * H_], 'bulb': [c.x * W_, (1 - c.y) * H_], 'dist': (bc - cam.location).length}
+        info[ob.pass_index - 1] = {'base': [b.x * W_, (1 - b.y) * H_], 'bulb': [c.x * W_, (1 - c.y) * H_], 'dist': (bc - cam.location).length,
+                                   'bw': [round(bc.x, 3), round(bc.y, 3), round(bc.z, 3)], 'rb': round(max((v - bc).length for v in bulb) if bulb else .5, 3)}
     json.dump(info, open(os.path.join(BAKE, 'tentacles.json'), 'w'))
+    # the camera, for projecting the fish (they live in the same 3D space as the tentacles): position, right/up/forward
+    # unit vectors, focal length in pixels (sensor fit: horizontal)
+    mw = cam.matrix_world
+    json.dump({'c': list(cam.location), 'r': list(mw.col[0].xyz), 'u': list(mw.col[1].xyz), 'f': list(-mw.col[2].xyz),
+               'focal': cam_data.lens / cam_data.sensor_width * W_}, open(os.path.join(BAKE, 'cam.json'), 'w'))
     print('wrote index render and tentacles.json')
 elif MODE in ('backdrop', 'cutouts'):
     from bpy_extras.object_utils import world_to_camera_view

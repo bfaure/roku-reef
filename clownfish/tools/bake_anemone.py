@@ -56,7 +56,9 @@ if STAGE in ('all', 'pack'):
     os.makedirs(IMG, exist_ok=True)
     for f in os.listdir(IMG):
         if f.startswith(('ten_', 'cut_', 'bg')): os.remove(os.path.join(IMG, f))
-    Image.open(os.path.join(BAKE, 'backdrop.png')).convert('RGB').save(os.path.join(IMG, 'bg.jpg'), quality=92)
+    # the backdrop is the deep, out-of-focus part of the bed: stored at 1600x900 (the TV scales it to the screen),
+    # which saves 2.5 MB of texture memory for the fish
+    Image.open(os.path.join(BAKE, 'backdrop.png')).convert('RGB').resize((1600, 900), Image.LANCZOS).save(os.path.join(IMG, 'bg.jpg'), quality=93)
     rnd = random.Random(int(SEED))
     sel = sorted(selj['selected'], key=lambda i: -info[str(i)]['dist'])      # far -> near
     items = []
@@ -89,6 +91,10 @@ if STAGE in ('all', 'pack'):
     pb, pa = np.polyfit(ys_, ds_, 1)
     meta.update(bg='bg.jpg', layers=layers, persp=dict(a=round(float(pa), 4), b=round(float(pb), 6), dref=round(float(pa + pb * H * .75), 4)))
     meta.setdefault('nFish', 4); meta['bench'] = '--bench' in sys.argv
+    # the fish live in the same 3D space as the tentacles: the camera to project them with, and the bulbs of the
+    # visible tentacles (world position + bulb radius) as places to swim to and nestle among
+    meta['cam'] = json.load(open(os.path.join(BAKE, 'cam.json')))
+    meta['anchors'] = [info[str(i)]['bw'] + [info[str(i)]['rb']] for i in sel]
     json.dump(meta, open(meta_p, 'w'), separators=(',', ':'))
     # preview: backdrop + cut-outs (unswayed) composited far -> near, next to the full render if there is one
     comp = Image.open(os.path.join(BAKE, 'backdrop.png')).convert('RGBA')
