@@ -64,6 +64,16 @@ if STAGE in ('all', 'pack'):
         x0, y0, x1, y1 = selj['boxes'][str(i)]
         im = Image.open(os.path.join(BAKE, 'cut', f'c{i:04d}.png')).convert('RGBA')
         if im.size != (x1 - x0, y1 - y0): im = im.resize((x1 - x0, y1 - y0))
+        # fade out toward the crop box: the box is what's visible at rest plus MARGIN px, and the hidden parts of the
+        # tentacle in that margin come into view as it sways; ending them in a soft fade (inside the margin, so
+        # nothing visible at rest changes) avoids a straight cut edge. Screen edges stay sharp.
+        A = np.asarray(im).astype(np.float32); hh, ww = A.shape[:2]
+        yy, xx = np.mgrid[0:hh, 0:ww]
+        dl = xx + (1e9 if x0 == 0 else 0); dr = ww - 1 - xx + (1e9 if x1 == W else 0)
+        dt = yy + (1e9 if y0 == 0 else 0); db = hh - 1 - yy + (1e9 if y1 == H else 0)
+        dmin = np.minimum(np.minimum(dl, dr), np.minimum(dt, db))
+        k = np.clip(dmin / (MARGIN - 6), 0, 1); k = k * k * (3 - 2 * k)
+        A[..., 3] *= k; im = Image.fromarray(A.astype(np.uint8))
         name = f'cut_{i:04d}.png'; im.save(os.path.join(IMG, name), optimize=True)
         bx, by = info[str(i)]['base']
         # sway about the projected base; nearer (bigger) tentacles a little less, so the bulbs move about the same

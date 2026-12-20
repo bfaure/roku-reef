@@ -10,7 +10,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 IMG = os.path.join(ROOT, 'roku', 'images'); TMP = '/tmp/clownfish_bake'
 BLENDER = '/Applications/Blender.app/Contents/MacOS/Blender'
 def opt(name, default): return sys.argv[sys.argv.index(name) + 1] if name in sys.argv else default
-NH, NF = int(opt('--headings', 16)), int(opt('--frames', 12)); CELL = opt('--cell', '300x200'); SAMPLES = opt('--samples', 48)
+NH, NF = int(opt('--headings', 24)), int(opt('--frames', 8)); CELL = opt('--cell', '300x200'); SAMPLES = opt('--samples', 48)
 CW, CH = [int(v) for v in CELL.split('x')]
 shutil.rmtree(TMP, ignore_errors=True); os.makedirs(TMP)
 heads = ','.join(str(round(h * 360 / NH, 3)) for h in range(NH))
@@ -35,9 +35,10 @@ def new_sheet():
 new_sheet()
 for im, ax, ay in views:
     w, h = im.size
-    if X + w + 2 > SW: X = 0; Y += rowH + 2; rowH = 0
+    # 6 px apart: the TV scales the fish up, and filtering would otherwise pull in a neighbouring view's edge
+    if X + w + 6 > SW: X = 0; Y += rowH + 6; rowH = 0
     if Y + h > SH: new_sheet()
-    cur.paste(im, (X, Y)); cells.append([len(sheets) - 1, X, Y, w, h, ax, ay]); X += w + 2; rowH = max(rowH, h)
+    cur.paste(im, (X, Y)); cells.append([len(sheets) - 1, X, Y, w, h, ax, ay]); X += w + 6; rowH = max(rowH, h)
 for f in os.listdir(IMG):
     if f.startswith('fish_'): os.remove(os.path.join(IMG, f))
 sheet_meta = []

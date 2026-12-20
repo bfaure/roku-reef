@@ -154,6 +154,7 @@ end sub
 function newFish(i as integer) as object
   f = {i: i, x: rr(300, 1620), y: rr(250, 830), z: rr(1.5, m.layers.Count() - 0.3), h: rr(0, m.TAU), v: 0.0, ph: rr(0, m.TAU)}
   f.tx = f.x : f.ty = f.y : f.tz = f.z : f.timer = 0.0 : f.hover = 0.0 : f.pitch = 0.0 : f.li = -2 : f.tint = -1
+  f.hd = Int(f.h / m.TAU * m.meta.fish.nH + 0.5) mod m.meta.fish.nH : f.hp = f.hd : f.ht = 1.0
   f.g = m.world.createChild("Group")
   f.wins = []
   ' each window holds one Poster per sheet and shows only the one it needs: setting a Poster's uri to another sheet
@@ -257,13 +258,24 @@ sub drawFish(f as object)
     f.li = li
   end if
   nH = m.fm.nH : nF = m.fm.nF
-  hf = f.h / m.TAU * nH : h0 = Int(hf) : a = hf - h0 : h0 = h0 mod nH : h1 = (h0 + 1) mod nH
+  ' heading: the nearest rendered view is shown on its own (blending two headings all the time showed a doubled,
+  ' see-through fish); when the nearest one changes, the old view fades out over 0.15 s. A small dead zone keeps a fish
+  ' swimming right between two views from flickering between them.
+  hf = f.h / m.TAU * nH
+  dh = hf - f.hd
+  if dh > nH / 2 then dh = dh - nH
+  if dh < -nH / 2 then dh = dh + nH
+  if Abs(dh) > 0.6 then
+    f.hp = f.hd : f.hd = Int(hf + 0.5) mod nH : f.ht = 0.0
+  end if
+  f.ht = cl(f.ht + m.dt / 0.15, 0, 1)
   ff = f.ph / m.TAU * nF : f0 = Int(ff) : b = ff - f0 : f0 = f0 mod nF : f1 = (f0 + 1) mod nF
-  ' up to four views (two headings x two swim frames), weights (1-a)(1-b), a(1-b), (1-a)b, ab. Views under 4% are
-  ' dropped (each costs its full area in fill) and the rest renormalised; the heaviest is drawn as the opaque base and
-  ' each further one "over" it at w / (sum of weights so far), which gives each its weight on opaque pixels
-  cells = [h0 * nF + f0, h1 * nF + f0, h0 * nF + f1, h1 * nF + f1]
-  ws = [(1 - a) * (1 - b), a * (1 - b), (1 - a) * b, a * b]
+  ' up to four views (new and old heading x two swim frames). Views under 4% are dropped (each costs its full area in
+  ' fill) and the rest renormalised; the heaviest is drawn as the opaque base and each further one "over" it at
+  ' w / (sum of weights so far), which gives each its weight on opaque pixels
+  t = f.ht
+  cells = [f.hd * nF + f0, f.hd * nF + f1, f.hp * nF + f0, f.hp * nF + f1]
+  ws = [t * (1 - b), t * b, (1 - t) * (1 - b), (1 - t) * b]
   order = [0, 1, 2, 3]
   for i = 1 to 3        ' sort by weight, heaviest first (insertion sort of 4)
     j = i
@@ -317,7 +329,7 @@ sub onTick()
   if rawMs > 70 and m.T > 3 then print "clown: HITCH "; rawMs; " ms"
   if dt > 0.1 then dt = 0.1
   m.work.Mark()
-  m.T = m.T + dt
+  m.T = m.T + dt : m.dt = dt
   T = m.T
   ' sway: a surge wave travelling across the bed, plus a little of each tentacle's own motion
   w1 = T * m.TAU / 6.5 : w2 = T * m.TAU / 2.9
