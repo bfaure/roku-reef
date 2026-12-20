@@ -10,11 +10,13 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 IMG = os.path.join(ROOT, 'roku', 'images'); TMP = '/tmp/clownfish_bake'
 BLENDER = '/Applications/Blender.app/Contents/MacOS/Blender'
 def opt(name, default): return sys.argv[sys.argv.index(name) + 1] if name in sys.argv else default
-NH, NF = int(opt('--headings', 24)), int(opt('--frames', 8)); CELL = opt('--cell', '300x200'); SAMPLES = opt('--samples', 48)
+NH, NF = int(opt('--headings', 20)), int(opt('--frames', 8)); CELL = opt('--cell', '360x240'); SAMPLES = opt('--samples', 96)
+TILT = float(opt('--tilt', 0))   # the most the TV tilts a fish (rad); sheet gaps are sized for it. 0: fish are never rotated
 CW, CH = [int(v) for v in CELL.split('x')]
-shutil.rmtree(TMP, ignore_errors=True); os.makedirs(TMP)
 heads = ','.join(str(round(h * 360 / NH, 3)) for h in range(NH))
-for f in range(NF):
+if '--pack-only' not in sys.argv:
+  shutil.rmtree(TMP, ignore_errors=True); os.makedirs(TMP)
+for f in (range(NF) if '--pack-only' not in sys.argv else []):
     # one Blender run per swim frame renders all the headings for it
     subprocess.run([BLENDER, '-b', '-P', os.path.join(ROOT, 'blender', 'fish_model.py'), '--', '--out', f'{TMP}/f{f:02d}.png',
                     '--headings', heads, '--phase', str(f / NF), '--cell', CELL, '--samples', str(SAMPLES)],
@@ -28,27 +30,34 @@ for h in range(NH):
         bb = im.getchannel('A').point(lambda v: 255 if v > 3 else 0).getbbox() or (0, 0, 2, 2)
         x0, y0, x1, y1 = max(0, bb[0] - 2), max(0, bb[1] - 2), min(CW, bb[2] + 2), min(CH, bb[3] + 2)
         views.append((im.crop((x0, y0, x1, y1)), CW // 2 - x0, CH // 2 - y0))
+# Roku clips a rotated window to the screen-aligned box around it, so each view needs a transparent gap around it
+# wide enough for that box at the maximum tilt (as in Roku Reef's fish sheets)
+import math
+mw = max(v[0].size[0] for v in views); mh = max(v[0].size[1] for v in views); C, S = math.cos(TILT), math.sin(TILT)
+G = int(math.ceil(max((mw * C + mh * S - mw) / 2, (mw * S + mh * C - mh) / 2))) + 3
 SW, SH = 1920, 1080; sheets = []; cells = []; X = Y = rowH = 0; cur = None
 def new_sheet():
     global cur, X, Y, rowH
-    cur = Image.new('RGBA', (SW, SH), (0, 0, 0, 0)); sheets.append(cur); X = Y = rowH = 0
+    cur = Image.new('RGBA', (SW, SH), (0, 0, 0, 0)); sheets.append(cur); X = Y = G; rowH = 0
 new_sheet()
 for im, ax, ay in views:
     w, h = im.size
     # 6 px apart: the TV scales the fish up, and filtering would otherwise pull in a neighbouring view's edge
-    if X + w + 6 > SW: X = 0; Y += rowH + 6; rowH = 0
-    if Y + h > SH: new_sheet()
-    cur.paste(im, (X, Y)); cells.append([len(sheets) - 1, X, Y, w, h, ax, ay]); X += w + 6; rowH = max(rowH, h)
+    if X + w + G > SW: X = G; Y += rowH + 2 * G; rowH = 0
+    if Y + h + G > SH: new_sheet()
+    cur.paste(im, (X, Y)); cells.append([len(sheets) - 1, X, Y, w, h, ax, ay]); X += w + 2 * G; rowH = max(rowH, h)
 for f in os.listdir(IMG):
     if f.startswith('fish_'): os.remove(os.path.join(IMG, f))
 sheet_meta = []
 for i, sh in enumerate(sheets):
-    bb = sh.getbbox(); hh = bb[3] if bb else 4; sh = sh.crop((0, 0, SW, hh))
+    bb = sh.getbbox(); hh = min(SH, (bb[3] if bb else 4) + G); sh = sh.crop((0, 0, SW, hh))
     name = f'fish_{i}.png'; sh.save(os.path.join(IMG, name), optimize=True); sheet_meta.append(dict(uri=name, w=SW, h=hh))
 meta_p = os.path.join(IMG, 'meta.json'); meta = json.load(open(meta_p))
 # scale: the fish should be ~1/4.5 of the screen wide when nearest (the TV draws it at zk * scale, zk up to 1)
 side_w = CW * .78
-meta['fish'] = dict(sheets=sheet_meta, cells=cells, nH=NH, nF=NF, beat=2.6, scale=round(1920 / 4.5 / side_w, 3))
+# hw: each heading's view width (frame 0): the TV stretches the two views it blends to the in-between width
+hw = [cells[h * NF][3] for h in range(NH)]
+meta['fish'] = dict(sheets=sheet_meta, cells=cells, nH=NH, nF=NF, beat=1.7, tilt=TILT, hw=hw, scale=round(1920 / 4.5 / side_w, 3))
 json.dump(meta, open(meta_p, 'w'), separators=(',', ':'))
 tex = sum(s['w'] * s['h'] * 4 for s in sheet_meta) / 1048576
 print(f'{len(views)} views in {len(sheets)} sheets, {tex:.1f} MB of textures; display scale {meta["fish"]["scale"]}')

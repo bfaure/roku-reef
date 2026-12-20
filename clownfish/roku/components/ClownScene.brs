@@ -17,8 +17,11 @@ sub init()
   m.top.backgroundURI = ""
   m.top.backgroundColor = "0x020A05FF"
   m.world = m.top.findNode("world")
+  ' the scene starts covered and is revealed in one fade once every image reports loaded (no pieces popping in)
+  m.wait = []
   m.bg = m.world.createChild("Poster")
   m.bg.uri = img(m.meta.bg) : m.bg.width = m.W : m.bg.height = m.H
+  m.wait.Push(m.bg)
   ' tentacle layers
   m.layers = []
   for each L in m.meta.layers
@@ -30,6 +33,7 @@ sub init()
       p.translation = [it.x - it.px, it.y - it.py]
       p.scaleRotateCenter = [it.px, it.py]
       p.rotation = it.a0
+      m.wait.Push(p)
       items.Push({p: p, x: it.x, y: it.y, a0: it.a0, amp: it.amp, ph: it.ph, rot: it.a0, bend: 0.0})
     end for
     m.layers.Push({g: g, items: items})
@@ -45,6 +49,8 @@ sub init()
   for i = 0 to m.meta.nFish - 1
     m.fish.Push(newFish(i))
   end for
+  m.cover = m.top.createChild("Rectangle") : m.cover.width = m.W : m.cover.height = m.H : m.cover.color = "0x020A05FF"
+  m.fadeDir = 2 : m.fade = 1.0 : m.waitT = 0.0
   ' stats & benchmark
   m.T = 0.0 : m.ticks = 0 : m.workMs = 0 : m.statT = 0.0 : m.hMax = 0 : m.hN = 0
   m.bench = -1
@@ -154,6 +160,7 @@ end sub
 function newFish(i as integer) as object
   f = {i: i, x: rr(300, 1620), y: rr(250, 830), z: rr(1.5, m.layers.Count() - 0.3), h: rr(0, m.TAU), v: 0.0, ph: rr(0, m.TAU)}
   f.tx = f.x : f.ty = f.y : f.tz = f.z : f.timer = 0.0 : f.hover = 0.0 : f.pitch = 0.0 : f.li = -2 : f.tint = -1
+  f.tT = -1.0 : f.h0 = f.h : f.tE = 0.0 : f.tDur = 0.3
   f.hd = Int(f.h / m.TAU * m.meta.fish.nH + 0.5) mod m.meta.fish.nH : f.hp = f.hd : f.ht = 1.0
   f.g = m.world.createChild("Group")
   f.wins = []
@@ -165,9 +172,10 @@ function newFish(i as integer) as object
     for si = 0 to m.sheetUri.Count() - 1
       p = w.createChild("Poster") : sh = m.fm.sheets[si]
       p.uri = m.sheetUri[si] : p.width = sh.w : p.height = sh.h : p.visible = false
+      if i = 0 and wi = 0 then m.wait.Push(p)
       ps.Push(p)
     end for
-    f.wins.Push({w: w, ps: ps, p: ps[0], sheet: -1, cell: -1, cw: -1, ch: -1, on: true})
+    f.wins.Push({w: w, ps: ps, p: ps[0], sheet: -1, cell: -1, cw: -1, ch: -1, on: true, sx: 1.0})
   end for
   pickTarget(f)
   return f
@@ -199,29 +207,40 @@ sub updFish(f as object, dt as float)
   if f.timer < 0 or (d < 40 and Abs(dy) < 40) then pickTarget(f)
   want = 0.0
   if f.hover <= 0 then want = cl(d / 200, 0, 1) * 130
-  ' steer the heading toward the target (in the horizontal plane: screen x and depth), at a limited turn rate
-  if d > 20 and f.hover <= 0 then
+  ' turning, the way clownfish do it: hold a heading, then turn in one quick flick (eased in and out) when the target
+  ' is more than ~12 degrees off. A slow, steady swivel showed each rendered view for several frames (robotic); a
+  ' flick passes a new view nearly every frame. Hovering fish turn too, at a gentler pace.
+  if f.tT >= 0 then
+    f.tT = f.tT + dt / f.tDur
+    k = cl(f.tT, 0, 1) : k = k * k * (3 - 2 * k)
+    f.h = f.h0 + f.tE * k
+    if f.tT >= 1 then f.tT = -1.0
+  else if d > 20 then
     th = atan2(dz, dx)
     e = th - f.h
     if e > 3.14159 then e = e - m.TAU
     if e < -3.14159 then e = e + m.TAU
-    f.h = f.h + cl(e, -2.6 * dt, 2.6 * dt)
-    if f.h < 0 then f.h = f.h + m.TAU
-    if f.h >= m.TAU then f.h = f.h - m.TAU
+    if Abs(e) > 0.21 and (f.hover <= 0 or Abs(e) > 1.2) then
+      f.h0 = f.h : f.tE = e : f.tT = 0.0
+      f.tDur = cl(0.14 + Abs(e) / 3.14159 * 0.36, 0.16, 0.5)
+      if f.hover > 0 then f.tDur = f.tDur * 1.8
+    end if
   end if
+  if f.h < 0 then f.h = f.h + m.TAU
+  if f.h >= m.TAU then f.h = f.h - m.TAU
   f.v = f.v + (want - f.v) * cl(dt * 1.5, 0, 1)
   f.x = f.x + Cos(f.h) * f.v * dt
   f.z = cl(f.z + Sin(f.h) * f.v * dt / 260, 0.3, m.layers.Count() + 0.5)
   vy = cl(dy * 0.6, -60, 60)
   if f.hover > 0 then vy = vy + Sin(m.T * 3.1 + f.i) * 12
   f.y = f.y + vy * dt
-  f.pitch = f.pitch + (cl(-vy / 400, -0.25, 0.25) * Cos(f.h) - f.pitch) * cl(dt * 3, 0, 1)
+  f.pitch = f.pitch + (cl(-vy / 400, -m.fm.tilt, m.fm.tilt) * Cos(f.h) - f.pitch) * cl(dt * 3, 0, 1)
   ef = cl(f.v / 120, 0, 1)
   f.ph = f.ph + m.TAU * m.fm.beat * (0.45 + 0.75 * ef) * dt
   if f.ph >= m.TAU then f.ph = f.ph - m.TAU
 end sub
 
-sub setWin(win as object, cell as integer, op as float)
+sub setWin(win as object, cell as integer, op as float, sx as float)
   c = m.fm.cells[cell]   ' [sheet, x, y, w, h, ax, ay]
   if win.cell <> cell then
     if win.sheet <> c[0] then
@@ -233,7 +252,11 @@ sub setWin(win as object, cell as integer, op as float)
       win.cw = c[3] : win.ch = c[4] : win.w.clippingRect = [0, 0, c[3], c[4]]
     end if
     win.w.translation = [-c[5], -c[6]]
+    win.w.scaleRotateCenter = [c[5], c[6]]
     win.cell = cell
+  end if
+  if Abs(sx - win.sx) > 0.002 then
+    win.sx = sx : win.w.scale = [sx, 1.0]
   end if
   ' a view that contributes almost nothing isn't drawn at all (each one costs its full area in fill)
   show = op > 0.04
@@ -258,23 +281,25 @@ sub drawFish(f as object)
     f.li = li
   end if
   nH = m.fm.nH : nF = m.fm.nF
-  ' heading: the nearest rendered view is shown on its own (blending two headings all the time showed a doubled,
-  ' see-through fish); when the nearest one changes, the old view fades out over 0.15 s. A small dead zone keeps a fish
-  ' swimming right between two views from flickering between them.
+  ' heading: the nearest rendered view, stretched horizontally to the fish's exact in-between length (meta hw: each
+  ' view's width), so its outline changes every frame; when the nearest view changes, the old one fades out over two
+  ' frames (a constant 50/50 blend of neighbouring views showed a doubled face)
   hf = f.h / m.TAU * nH
-  dh = hf - f.hd
-  if dh > nH / 2 then dh = dh - nH
-  if dh < -nH / 2 then dh = dh + nH
-  if Abs(dh) > 0.6 then
-    f.hp = f.hd : f.hd = Int(hf + 0.5) mod nH : f.ht = 0.0
+  hn = Int(hf + 0.5) mod nH
+  if hn <> f.hd then
+    f.hp = f.hd : f.hd = hn : f.ht = 0.0
   end if
-  f.ht = cl(f.ht + m.dt / 0.15, 0, 1)
+  f.ht = cl(f.ht + m.dt / 0.07, 0, 1)
+  h0 = Int(hf) : a = hf - h0 : h0 = h0 mod nH : h1 = (h0 + 1) mod nH
+  hw = m.fm.hw : wT = hw[h0] * (1 - a) + hw[h1] * a
+  sxd = wT / hw[f.hd] : sxp = wT / hw[f.hp]
   ff = f.ph / m.TAU * nF : f0 = Int(ff) : b = ff - f0 : f0 = f0 mod nF : f1 = (f0 + 1) mod nF
   ' up to four views (new and old heading x two swim frames). Views under 4% are dropped (each costs its full area in
   ' fill) and the rest renormalised; the heaviest is drawn as the opaque base and each further one "over" it at
   ' w / (sum of weights so far), which gives each its weight on opaque pixels
   t = f.ht
   cells = [f.hd * nF + f0, f.hd * nF + f1, f.hp * nF + f0, f.hp * nF + f1]
+  sxs = [sxd, sxd, sxp, sxp]
   ws = [t * (1 - b), t * b, (1 - t) * (1 - b), (1 - t) * b]
   order = [0, 1, 2, 3]
   for i = 1 to 3        ' sort by weight, heaviest first (insertion sort of 4)
@@ -288,11 +313,11 @@ sub drawFish(f as object)
   for i = 0 to 3
     k4 = order[i] : wk = ws[k4]
     if wk < 0.04 and i > 0 then
-      setWin(f.wins[i], cells[k4], 0.0)
+      setWin(f.wins[i], cells[k4], 0.0, 1.0)
     else
       acc = acc + wk
       op = 1.0 : if i > 0 then op = wk / acc
-      setWin(f.wins[i], cells[k4], op)
+      setWin(f.wins[i], cells[k4], op, sxs[k4])
     end if
   end for
   ' nearer fish are larger and clearer; further ones smaller and greener
@@ -347,10 +372,29 @@ sub onTick()
     updFish(f, dt)
     if f.g.visible then drawFish(f)
   end for
+  ' reveal: wait until every image is loaded (or 12 s), then fade the cover out over 1.2 s
+  if m.fadeDir = 2 then
+    m.waitT = m.waitT + dt
+    pending = []
+    for each p in m.wait
+      st = p.loadStatus
+      if st <> "ready" and st <> "failed" then pending.Push(p)
+    end for
+    m.wait = pending
+    if m.wait.Count() = 0 or m.waitT > 12 then
+      print "clown: revealed after "; Int(m.waitT * 1000); " ms ("; m.wait.Count(); " still loading)"
+      m.wait = [] : m.fadeDir = -1
+    end if
+  else if m.fadeDir = -1 then
+    m.fade = m.fade - dt / 1.2
+    if m.fade <= 0 then m.fade = 0 : m.fadeDir = 0
+    m.cover.opacity = m.fade
+    m.cover.visible = m.fade > 0.003
+  end if
   m.workMs = m.workMs + m.work.TotalMilliseconds()
   m.ticks = m.ticks + 1
   m.statT = m.statT + dt
-  if m.bench >= 0 then
+  if m.bench >= 0 and m.fadeDir <> 2 then
     m.benchT = m.benchT + dt
     if m.benchT > 15 then
       printStats()

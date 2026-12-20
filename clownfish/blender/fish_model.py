@@ -117,8 +117,9 @@ def pose(phase):
     co[:, 1] += off
     body.data.vertices.foreach_set('co', co.astype(np.float32).ravel()); body.data.update()
     for ob, side, th in fins:
-        # rowing: the fin swings out from the body and back, the two sides half a stroke apart
-        a = math.radians(30 + 28 * PECT * math.sin(ph * 2 + (0 if side < 0 else math.pi)))
+        # rowing: the fin swings out from the body and back once per swim cycle, the two sides half a stroke apart
+        # (two strokes per cycle looked like a hummingbird's wings)
+        a = math.radians(28 + 18 * PECT * math.sin(ph + (0 if side < 0 else math.pi)))
         ob.rotation_euler = (0, 0, -side * a)
 
 # ---------------------------------------------------------------- camera & light (as in the anemone scene)
@@ -147,6 +148,7 @@ try:
     scene.cycles.device = 'GPU'
 except Exception as e: print('GPU:', e)
 scene.cycles.samples = SAMPLES; scene.cycles.use_denoising = True
+scene.cycles.filter_width = 1.0   # sharper than the default 1.5 px pixel filter
 scene.render.film_transparent = True
 scene.render.resolution_x, scene.render.resolution_y = CW, CH; scene.render.resolution_percentage = 100
 scene.view_settings.view_transform = 'AgX'; scene.view_settings.look = 'AgX - Punchy'

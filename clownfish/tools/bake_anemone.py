@@ -77,8 +77,10 @@ if STAGE in ('all', 'pack'):
         name = f'cut_{i:04d}.png'; im.save(os.path.join(IMG, name), optimize=True)
         bx, by = info[str(i)]['base']
         # sway about the projected base; nearer (bigger) tentacles a little less, so the bulbs move about the same
+        # cut off by the screen edge: swaying would pull it in from the edge and uncover a sliver of the backdrop
+        edge = x0 == 0 or x1 == W or y1 == H
         items.append(dict(uri=name, w=x1 - x0, h=y1 - y0, x=round(bx), y=round(by), px=round(bx - x0), py=round(by - y0),
-                          a0=0.0, amp=round(rnd.uniform(.03, .05), 3), ph=round(rnd.uniform(0, 6.28), 2), d=round(info[str(i)]['dist'], 2)))
+                          a0=0.0, amp=round(rnd.uniform(.03, .05) * (.12 if edge else 1), 4), ph=round(rnd.uniform(0, 6.28), 2), d=round(info[str(i)]['dist'], 2)))
     n = len(items); layers = [dict(items=items[k * n // NGROUPS:(k + 1) * n // NGROUPS]) for k in range(NGROUPS)]
     meta_p = os.path.join(IMG, 'meta.json'); meta = json.load(open(meta_p)) if os.path.exists(meta_p) else {}
     # perspective: distance from the camera as a function of screen height (the camera looks down into the bed, so
