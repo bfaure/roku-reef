@@ -66,7 +66,7 @@ sub init()
   m.cover = m.top.createChild("Rectangle") : m.cover.width = m.W : m.cover.height = m.H : m.cover.color = "0x020A05FF"
   m.fadeDir = 2 : m.fade = 1.0 : m.waitT = 0.0
   ' stats & benchmark
-  m.T = 0.0 : m.ticks = 0 : m.workMs = 0 : m.statT = 0.0 : m.hMax = 0 : m.hN = 0
+  m.T = 0.0 : m.ticks = 0 : m.workMs = 0 : m.statT = 0.0 : m.hMax = 0 : m.hN = 0 : m.hMin = 999
   m.bench = -1
   if m.meta.DoesExist("bench") then
     if m.meta.bench then m.bench = 0
@@ -83,10 +83,22 @@ sub init()
   if m.bench >= 0 then applyBench()
   m.clock = CreateObject("roTimespan")
   m.work = CreateObject("roTimespan")
+  ' the update runs once per frame the TV actually draws: an Animation (which the TV steps on every redraw) drives a
+  ' dummy interpolator, and its "fraction" changing calls onTick. A Timer (every 33 ms) wasn't in step with the 60 Hz
+  ' screen: most updates showed for two refreshes, some for one or three, which made moving fish judder ("laggy").
+  ' Motion uses the measured time between frames, so it's correct at whatever rate the TV draws.
+  m.tickDummy = m.top.createChild("Rectangle") : m.tickDummy.id = "tickDummy" : m.tickDummy.width = 1 : m.tickDummy.height = 1 : m.tickDummy.opacity = 0
+  m.anim = m.top.createChild("Animation") : m.anim.duration = 1.0 : m.anim.repeat = true : m.anim.easeFunction = "linear"
+  m.interp = m.anim.createChild("FloatFieldInterpolator")
+  m.interp.key = [0.0, 1.0] : m.interp.keyValue = [0.0, 0.001] : m.interp.fieldToInterp = "tickDummy.opacity"
+  m.interp.observeField("fraction", "onTick")
+  m.anim.control = "start"
+  ' a slow Timer as a safety net: if the frame callback ever stops, the scene keeps moving (onTick ignores calls that
+  ' come too soon after the last one)
   m.timer = m.top.createChild("Timer")
-  m.timer.duration = 0.033
+  m.timer.duration = 0.1
   m.timer.repeat = true
-  m.timer.observeField("fire", "onTick")
+  m.timer.observeField("fire", "onTimer")
   m.timer.control = "start"
   m.top.setFocus(true)
   print "clown: started, layers "; m.layers.Count(); ", tentacles "; countItems(); ", fish "; m.fish.Count(); ", sheets "; m.sheetUri.Count()
@@ -513,11 +525,17 @@ sub drawFish(f as object)
 end sub
 
 ' ---------------------------------------------------------------------------- tick
+sub onTimer()
+  if m.clock.TotalMilliseconds() > 90 then onTick()
+end sub
+
 sub onTick()
   rawMs = m.clock.TotalMilliseconds()
+  if rawMs < 4 then return     ' two calls for the same frame
   dt = rawMs / 1000.0
   m.clock.Mark()
   if rawMs > m.hMax then m.hMax = rawMs
+  if rawMs < m.hMin then m.hMin = rawMs
   if rawMs > 45 then m.hN = m.hN + 1
   if rawMs > 70 and m.T > 3 then print "clown: HITCH "; rawMs; " ms"
   if dt > 0.1 then dt = 0.1
@@ -579,7 +597,7 @@ sub onTick()
 end sub
 
 sub printStats()
-  msg = Str(Int(m.ticks / m.statT * 10) / 10) + " ticks/s, sim " + Str(Int(m.workMs / m.ticks * 10) / 10) + " ms/tick, worst" + Str(m.hMax) + " ms, long ticks" + Str(m.hN)
+  msg = Str(Int(m.ticks / m.statT * 10) / 10) + " frames/s, sim " + Str(Int(m.workMs / m.ticks * 10) / 10) + " ms, frame" + Str(m.hMin) + "-" + Str(m.hMax).Trim() + " ms, long" + Str(m.hN)
   print "clown: STATS " + msg
   if m.bench >= 0 and m.panel <> invalid then
     K = m.layers.Count()
@@ -596,5 +614,5 @@ sub printStats()
     if f.tT >= 0 then st = "turn"
     print "clown: fish "; f.i; " at"; Int(f.sx); ","; Int(f.sy); " d"; Int(f.dist * 10) / 10; " slot"; f.slot; "/"; m.items.Count(); " "; st; " k"; Int(f.sk * 100) / 100
   end for
-  m.ticks = 0 : m.workMs = 0 : m.statT = 0.0 : m.hMax = 0 : m.hN = 0
+  m.ticks = 0 : m.workMs = 0 : m.statT = 0.0 : m.hMax = 0 : m.hN = 0 : m.hMin = 999
 end sub
