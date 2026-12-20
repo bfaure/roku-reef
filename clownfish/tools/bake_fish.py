@@ -12,10 +12,10 @@ BLENDER = '/Applications/Blender.app/Contents/MacOS/Blender'
 def opt(name, default): return sys.argv[sys.argv.index(name) + 1] if name in sys.argv else default
 NH, NF = int(opt('--headings', 12)), int(opt('--frames', 16)); CELL = opt('--cell', '290x262'); SAMPLES = opt('--samples', 96)
 BEND = .5   # the turn poses: body curved into a C, one each way
-NT, TCELL = int(opt('--turn-headings', 64)), opt('--turn-cell', '176x186')   # turn poses every 5.6 degrees (~34 a second at turning speed)
+NT, TCELL = int(opt('--turn-headings', 64)), opt('--turn-cell', '166x176')   # turn poses every 5.6 degrees (~34 a second at turning speed)
 # hover: a fish holding still makes small, quick tail movements and sculls with its pectorals (slow-motion swimming
 # showed only ~12 tail positions a second): its own cycle, small tail amplitude, stronger fin strokes
-NHF, HCELL, HAMP, HPECT = int(opt('--hover-frames', 10)), opt('--hover-cell', '232x210'), .025, 1.25
+NHF, HCELL, HAMP, HPECT = int(opt('--hover-frames', 10)), opt('--hover-cell', '222x200'), .025, 1.25
 HW, HH = [int(v) for v in HCELL.split('x')]
 POSES = ('C', 'M', 'S')   # wind-up, mid-whip, power stroke
 # where the tail is in its swing for each pose (swim cycle phase, 0..1), so each pose continues the swim pose it comes

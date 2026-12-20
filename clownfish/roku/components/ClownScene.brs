@@ -21,9 +21,10 @@ sub init()
   m.wait = []
   ' every fish sheet stays resident: a 2x2 px copy of each is drawn under the (opaque) backdrop. A sheet that nothing
   ' on screen used was dropped by the TV and reloaded when a fish next needed it (a turn): a 50 ms stall
+  m.holders = []
   for each sh in m.meta.fish.sheets
     hold = m.world.createChild("Poster") : hold.uri = img(sh.uri) : hold.width = 2 : hold.height = 2
-    m.wait.Push(hold)
+    m.wait.Push(hold) : m.holders.Push(hold)
   end for
   m.bg = m.world.createChild("Poster")
   m.bg.uri = img(m.meta.bg) : m.bg.width = m.W : m.bg.height = m.H
@@ -53,6 +54,7 @@ sub init()
   m.dFar = m.items[0].d : m.dNear = m.items[m.items.Count() - 1].d
   m.cam = m.meta.cam
   m.fishK = 0.52
+  m.blankBy = {} : m.flk = [] : m.flkN = 0 : m.blankN = 0 : m.flkT = 0.0
   m.poseStats = {swim: {n: 0, t: 0.0}, slowing: {n: 0, t: 0.0}, still: {n: 0, t: 0.0}, turn: {n: 0, t: 0.0}}
   ' fish sheets (each at most screen size: bigger textures may be scaled down on some devices)
   m.fm = m.meta.fish
@@ -213,23 +215,26 @@ function newFish(i as integer) as object
   an = m.meta.anchors[Int(Rnd(0) * m.meta.anchors.Count())]
   f = {i: i, X: an[0] + rr(-1, 1), Y: an[1] + rr(-1, 1), Z: an[2] + rr(0.2, 0.9), h: rr(0, m.TAU), v: 0.0, vz: 0.0, ph: rr(0, m.TAU)}
   f.tX = f.X : f.tY = f.Y : f.tZ = f.Z : f.timer = 0.0 : f.hover = 0.0 : f.tint = -1 : f.slot = -1 : f.legK = 1.0
-  f.tT = -1.0 : f.h0 = f.h : f.tE = 0.0 : f.tDur = 0.3 : f.boost = 1.0 : f.phSet = true : f.turnWait = 0.0 : f.hPrev = f.h : f.hph = rr(0, m.TAU) : f.dom = -1 : f.mode = "swim" : f.mt = 1.0 : f.hs = 0 : f.he = 0
+  f.tT = -1.0 : f.h0 = f.h : f.tE = 0.0 : f.tDur = 0.3 : f.boost = 1.0 : f.phSet = true : f.turnWait = 0.0 : f.hPrev = f.h : f.hph = rr(0, m.TAU) : f.dom = -1 : f.dPrev = -1 : f.dRun = 0 : f.mode = "swim" : f.mt = 1.0 : f.hs = 0 : f.he = 0
   f.hd = Int(f.h / m.TAU * m.meta.fish.nH + 0.5) mod m.meta.fish.nH : f.hp = f.hd : f.ht = 1.0
   f.sx = 960.0 : f.sy = 540.0 : f.sk = 1.0 : f.dist = 20.0
   f.g = m.world.createChild("Group")
   f.wins = []
   ' each window holds one Poster per sheet and shows only the one it needs: setting a Poster's uri to another sheet
-  ' makes the TV decode that whole sheet again (measured: several 2048 px reloads a second), toggling visibility doesn't
+  ' makes the TV decode that whole sheet again (measured: several 2048 px reloads a second). The ones not in use are
+  ' never hidden, only parked far outside the window (clipped, off screen: nothing drawn): a hidden Poster made visible
+  ' again reports "loading" for a few frames and draws nothing (measured: the fish blinked out ~20 times a second,
+  ' mostly in turns, which change sheets several times)
   for wi = 0 to 3
     w = f.g.createChild("Group")
     ps = []
     for si = 0 to m.sheetUri.Count() - 1
       p = w.createChild("Poster") : sh = m.fm.sheets[si]
-      p.uri = m.sheetUri[si] : p.width = sh.w : p.height = sh.h : p.visible = false
+      p.uri = m.sheetUri[si] : p.width = sh.w : p.height = sh.h : p.translation = [-20000, -20000]
       if i = 0 and wi = 0 then m.wait.Push(p)
       ps.Push(p)
     end for
-    f.wins.Push({w: w, ps: ps, p: ps[0], sheet: -1, cell: -1, cw: -1, ch: -1, on: true, sx: 1.0, sy: 1.0})
+    f.wins.Push({w: w, ps: ps, p: ps[0], sheet: -1, cell: -1, cw: -1, ch: -1, on: false, tx: 0, ty: 0, sx: 1.0, sy: 1.0})
   end for
   pickTarget(f)
   return f
@@ -411,10 +416,11 @@ sub setWin(win as object, cell as integer, op as float, sx as float, sy as float
   c = m.fm.cells[cell]   ' [sheet, x, y, w, h, ax, ay]
   if win.cell <> cell then
     if win.sheet <> c[0] then
-      win.p.visible = false
-      win.sheet = c[0] : win.p = win.ps[c[0]] : win.p.visible = true
+      win.p.translation = [-20000, -20000]          ' park the old sheet (stays loaded, draws nothing)
+      win.sheet = c[0] : win.p = win.ps[c[0]] : win.on = false
     end if
-    win.p.translation = [-c[1], -c[2]]
+    win.tx = -c[1] : win.ty = -c[2]
+    if win.on then win.p.translation = [win.tx, win.ty]
     if c[3] <> win.cw or c[4] <> win.ch then
       win.cw = c[3] : win.ch = c[4] : win.w.clippingRect = [0, 0, c[3], c[4]]
     end if
@@ -425,10 +431,11 @@ sub setWin(win as object, cell as integer, op as float, sx as float, sy as float
   if Abs(sx - win.sx) > 0.002 or Abs(sy - win.sy) > 0.002 then
     win.sx = sx : win.sy = sy : win.w.scale = [sx, sy]
   end if
-  ' a view that contributes almost nothing isn't drawn at all (each one costs its full area in fill)
+  ' a view that contributes almost nothing isn't drawn at all (each one costs its full area in fill): parked, not hidden
   show = op > 0.015
   if show <> win.on then
-    win.on = show : win.w.visible = show
+    win.on = show
+    if show then win.p.translation = [win.tx, win.ty] else win.p.translation = [-20000, -20000]
   end if
   if show then win.p.opacity = op
 end sub
@@ -582,7 +589,25 @@ sub drawFish(f as object)
     stt = "slowing"
   end if
   ps = m.poseStats[stt] : ps.t = ps.t + m.dt
-  if dom <> f.dom then ps.n = ps.n + 1 : f.dom = dom
+  ' flicker detector (meta.debug): a picture that changes and changes straight back within 3 frames, and frames where
+  ' the main picture's sheet isn't loaded (the fish would blink out)
+  f.dRun = f.dRun + 1
+  if dom <> f.dom then
+    ps.n = ps.n + 1
+    if dom = f.dPrev and f.dRun <= 3 then
+      m.flkN = m.flkN + 1
+      pT = -1.0 : if f.tT >= 0 then pT = Int(cl(f.tT, 0, 1) * 100) / 100
+      m.flk.Push(stt + " p" + Str(pT).Trim() + " " + cellName(f.dPrev) + ">" + cellName(f.dom) + "(" + Str(f.dRun).Trim() + "f)>back")
+      if m.flk.Count() > 5 then m.flk.Shift()
+    end if
+    f.dPrev = f.dom : f.dom = dom : f.dRun = 0
+  end if
+  w0 = f.wins[0]
+  if w0.p.loadStatus <> "ready" then
+    m.blankN = m.blankN + 1
+    kk = "s" + Str(w0.sheet).Trim() + " " + w0.p.loadStatus
+    if m.blankBy.DoesExist(kk) then m.blankBy[kk] = m.blankBy[kk] + 1 else m.blankBy[kk] = 1
+  end if
   acc = 0.0
   for i = 0 to 3
     k6 = order[i] : wk = ws[k6]
@@ -681,6 +706,20 @@ sub onTick()
   end if
 end sub
 
+function cellName(c as integer) as string
+  nH = m.fm.nH : nF = m.fm.nF : nT = m.fm.nT : nHF = m.fm.nHF
+  if c < 0 then return "none"
+  if c < nH * nF then return "sw" + Str(Int(c / nF)).Trim() + "." + Str(c mod nF).Trim()
+  c = c - nH * nF
+  if c < 6 * nT then return Mid("CMS", Int(c / (2 * nT)) + 1, 1) + Str(Int(c / nT) mod 2).Trim() + "." + Str(c mod nT).Trim()
+  c = c - 6 * nT
+  if c < nH * nHF then return "hv" + Str(Int(c / nHF)).Trim() + "." + Str(c mod nHF).Trim()
+  c = c - nH * nHF
+  if c < 6 * nH then return "in" + Str(Int(c / (2 * nH))).Trim() + Str(Int(c / nH) mod 2).Trim() + "." + Str(c mod nH).Trim()
+  c = c - 6 * nH
+  return "out" + Str(Int(c / (2 * nH))).Trim() + Str(Int(c / nH) mod 2).Trim() + "." + Str(c mod nH).Trim()
+end function
+
 sub printStats()
   msg = Str(Int(m.ticks / m.statT * 10) / 10) + " frames/s, sim " + Str(Int(m.workMs / m.ticks * 10) / 10) + " ms, frame" + Str(m.hMin) + "-" + Str(m.hMax).Trim() + " ms, long" + Str(m.hN)
   print "clown: STATS " + msg
@@ -703,8 +742,17 @@ sub printStats()
   ' meta.debug: show the measurements on screen as well (the debug console doesn't reliably carry them)
   if m.meta.DoesExist("debug") and m.panel <> invalid then
     if m.meta.debug then
-      m.panel.visible = true : m.label.text = "STATS " + msg + Chr(10) + pm.Replace("clown: ", "")
-      m.panel.height = 110
+      m.flkT = m.flkT + m.statT
+      fl = "flicker: back-and-forth " + Str(m.flkN).Trim() + " in " + Str(Int(m.flkT)).Trim() + " s, frames not loaded " + Str(m.blankN).Trim() + "  sheets:"
+      for each hd in m.holders
+        fl = fl + " " + hd.loadStatus.Left(4)
+      end for
+      fl = fl + Chr(10) + "not loaded by sheet:"
+      for each kk in m.blankBy
+        fl = fl + "  " + kk + " x" + Str(m.blankBy[kk]).Trim()
+      end for
+      m.panel.visible = true : m.label.text = "STATS " + msg + Chr(10) + pm.Replace("clown: ", "") + Chr(10) + fl + Chr(10) + m.flk.Join(Chr(10))
+      m.panel.height = 30 + 36 * (3 + m.flk.Count())
     end if
   end if
   ' where the fish are (debug console): screen position, distance from the camera, drawing slot / tentacles, state
