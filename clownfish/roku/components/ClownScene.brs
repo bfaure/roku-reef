@@ -19,6 +19,12 @@ sub init()
   m.world = m.top.findNode("world")
   ' the scene starts covered and is revealed in one fade once every image reports loaded (no pieces popping in)
   m.wait = []
+  ' every fish sheet stays resident: a 2x2 px copy of each is drawn under the (opaque) backdrop. A sheet that nothing
+  ' on screen used was dropped by the TV and reloaded when a fish next needed it (a turn): a 50 ms stall
+  for each sh in m.meta.fish.sheets
+    hold = m.world.createChild("Poster") : hold.uri = img(sh.uri) : hold.width = 2 : hold.height = 2
+    m.wait.Push(hold)
+  end for
   m.bg = m.world.createChild("Poster")
   m.bg.uri = img(m.meta.bg) : m.bg.width = m.W : m.bg.height = m.H
   m.wait.Push(m.bg)
@@ -46,7 +52,7 @@ sub init()
   end for
   m.dFar = m.items[0].d : m.dNear = m.items[m.items.Count() - 1].d
   m.cam = m.meta.cam
-  m.fishK = 0.72
+  m.fishK = 0.6
   ' fish sheets (each at most screen size: bigger textures may be scaled down on some devices)
   m.fm = m.meta.fish
   m.sheetUri = []
@@ -198,7 +204,7 @@ function newFish(i as integer) as object
       if i = 0 and wi = 0 then m.wait.Push(p)
       ps.Push(p)
     end for
-    f.wins.Push({w: w, ps: ps, p: ps[0], sheet: -1, cell: -1, cw: -1, ch: -1, on: true, sx: 1.0})
+    f.wins.Push({w: w, ps: ps, p: ps[0], sheet: -1, cell: -1, cw: -1, ch: -1, on: true, sx: 1.0, sy: 1.0})
   end for
   pickTarget(f)
   return f
@@ -269,7 +275,7 @@ sub updFish(f as object, dt as float)
   if f.ph >= m.TAU then f.ph = f.ph - m.TAU
 end sub
 
-sub setWin(win as object, cell as integer, op as float, sx as float)
+sub setWin(win as object, cell as integer, op as float, sx as float, sy as float)
   c = m.fm.cells[cell]   ' [sheet, x, y, w, h, ax, ay]
   if win.cell <> cell then
     if win.sheet <> c[0] then
@@ -284,8 +290,8 @@ sub setWin(win as object, cell as integer, op as float, sx as float)
     win.w.scaleRotateCenter = [c[5], c[6]]
     win.cell = cell
   end if
-  if Abs(sx - win.sx) > 0.002 then
-    win.sx = sx : win.w.scale = [sx, 1.0]
+  if Abs(sx - win.sx) > 0.002 or Abs(sy - win.sy) > 0.002 then
+    win.sx = sx : win.sy = sy : win.w.scale = [sx, sy]
   end if
   ' a view that contributes almost nothing isn't drawn at all (each one costs its full area in fill)
   show = op > 0.04
@@ -341,20 +347,25 @@ sub drawFish(f as object)
   hw = m.fm.hw : wT = hw[h0] * (1 - a) + hw[h1] * a
   sxd = wT / hw[f.hd] : sxp = wT / hw[f.hp]
   ff = f.ph / m.TAU * nF : f0 = Int(ff) : b = ff - f0 : f0 = f0 mod nF : f1 = (f0 + 1) mod nF
-  ' turning: the body bends into a C toward the inside of the turn, most at mid-turn (the bent pose of each heading)
-  bw = 0.0 : bs = 0
-  if f.tT >= 0 and m.fm.DoesExist("bend") then
-    bw = Sin(cl(f.tT, 0, 1) * 3.14159) * 0.9
-    if f.tE > 0 then bs = 1
+  ' turning: a separate set of views every 5 degrees (meta nT), with the body bent into the turn, rendered at lower
+  ' resolution (drawn tk times larger: in a quick turn nobody sees the difference). With 22.5 degrees between the
+  ' swimming views a turn only changed picture every few frames; through these it changes every frame. The fish fades
+  ' into them over the first 15% of the turn and back out over the last 15%.
+  tw = 0.0 : tc0 = 0 : tc1 = 0 : ta = 0.0
+  if f.tT >= 0 then
+    tw = cl(f.tT / 0.15, 0, 1) : tw2 = cl((1 - f.tT) / 0.15, 0, 1) : if tw2 < tw then tw = tw2
+    nT = m.fm.nT : tb = nH * nF : if f.tE > 0 then tb = tb + nT
+    tf = f.h / m.TAU * nT : ti = Int(tf) : ta = tf - ti : ti = ti mod nT
+    tc0 = tb + ti : tc1 = tb + (ti + 1) mod nT
   end if
-  nb = nH * nF
-  ' candidate views: (new / old heading) x (swim frame f0 / f1 / turn pose); the four heaviest are drawn, views under
-  ' 4% dropped and the rest renormalised: the heaviest as the opaque base, each further one "over" it at
-  ' w / (sum of weights so far), which gives each its weight on opaque pixels
-  t = f.ht
-  cells = [f.hd * nF + f0, f.hd * nF + f1, nb + f.hd * 2 + bs, f.hp * nF + f0, f.hp * nF + f1, nb + f.hp * 2 + bs]
-  sxs = [sxd, sxd, sxd, sxp, sxp, sxp]
-  ws = [t * (1 - bw) * (1 - b), t * (1 - bw) * b, t * bw, (1 - t) * (1 - bw) * (1 - b), (1 - t) * (1 - bw) * b, (1 - t) * bw]
+  ' candidate views: (new / old heading) x (swim frame f0 / f1), and the two nearest turn views; the four heaviest are
+  ' drawn, views under 4% dropped and the rest renormalised: the heaviest as the opaque base, each further one "over"
+  ' it at w / (sum of weights so far), which gives each its weight on opaque pixels
+  t = f.ht : sw = 1 - tw : tk = m.fm.tk
+  cells = [f.hd * nF + f0, f.hd * nF + f1, f.hp * nF + f0, f.hp * nF + f1, tc0, tc1]
+  sxs = [sxd, sxd, sxp, sxp, tk, tk]
+  sya = [1.0, 1.0, 1.0, 1.0, tk, tk]
+  ws = [sw * t * (1 - b), sw * t * b, sw * (1 - t) * (1 - b), sw * (1 - t) * b, tw * (1 - ta), tw * ta]
   order = [0, 1, 2, 3, 4, 5]
   for i = 1 to 5        ' sort by weight, heaviest first
     j = i
@@ -367,11 +378,11 @@ sub drawFish(f as object)
   for i = 0 to 3
     k6 = order[i] : wk = ws[k6]
     if wk < 0.04 and i > 0 then
-      setWin(f.wins[i], cells[k6], 0.0, 1.0)
+      setWin(f.wins[i], cells[k6], 0.0, 1.0, 1.0)
     else
       acc = acc + wk
       op = 1.0 : if i > 0 then op = wk / acc
-      setWin(f.wins[i], cells[k6], op, sxs[k6])
+      setWin(f.wins[i], cells[k6], op, sxs[k6], sya[k6])
     end if
   end for
   f.g.scale = [f.sk, f.sk]
