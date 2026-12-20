@@ -87,7 +87,12 @@ fill[hole] = np.clip(patched[hole], 0, 1)
 # blend the patch edge into the photo over a few pixels
 soft = ndi.gaussian_filter(hole.astype(np.float32), 2.0)[..., None]
 fill = rgb * (1 - soft) + fill * soft
-out = np.dstack([np.clip(fill, 0, 1), alpha])
+# the body is solid: the cut-out's soft, partly transparent pixels along the top of the back and the belly are fine
+# seen side-on, but seen head-on you look along that strip and it showed as a see-through patch behind the head. Only
+# the fins keep their soft, see-through edges (fin membranes are translucent at the edge)
+solid = ndi.binary_dilation(poly_mask(BODY) & (alpha > .5), iterations=3) & poly_mask(BODY) & (alpha > .08)
+alpha_out = np.where(solid, 1.0, alpha)
+out = np.dstack([np.clip(fill, 0, 1), alpha_out])
 Image.fromarray((out * 255).astype(np.uint8)).save(os.path.join(OUT, 'body.png'))
 
 # ---------------------------------------------------------------- thickness

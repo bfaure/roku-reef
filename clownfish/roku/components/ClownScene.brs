@@ -263,17 +263,17 @@ sub updFish(f as object, dt as float)
     f.tT = f.tT + dt / f.tDur
     p = cl(f.tT, 0, 1)
     f.h = f.h0 + f.tE * turnRot(p)
-    if p < 0.2 then
-      spdK = 1 - 0.7 * p / 0.2
-    else if p < 0.45 then
+    if p < 0.25 then
+      spdK = 1 - 0.7 * p / 0.25
+    else if p < 0.42 then
       spdK = 0.3
-    else if p < 0.6 then
-      spdK = 0.3 + 1.4 * (p - 0.45) / 0.15
+    else if p < 0.56 then
+      spdK = 0.3 + 1.4 * (p - 0.42) / 0.14
     else if p < 0.85 then
-      spdK = 1.7 - 0.7 * (p - 0.6) / 0.25
+      spdK = 1.7 - 0.7 * (p - 0.56) / 0.29
     end if
-    if p > 0.55 then f.boost = 1.6
-    if p > 0.7 and not f.phSet then
+    if p > 0.5 then f.boost = 1.6
+    if p > 0.6 and not f.phSet then
       f.phSet = true : f.ph = 3.03 : if f.tE > 0 then f.ph = 6.17
     end if
     if f.tT >= 1 then f.tT = -1.0
@@ -292,8 +292,8 @@ sub updFish(f as object, dt as float)
     if Abs(e) > 0.21 and (f.hover <= 0 or Abs(e) > 1.2) then f.turnWait = f.turnWait + dt else f.turnWait = 0.0
     if Abs(e) > 0.21 and (f.hover <= 0 or Abs(e) > 1.2) and (Abs(dph) < 0.5 or f.turnWait > 0.35) then
       f.h0 = f.h : f.tE = e : f.tT = 0.0 : f.phSet = false : f.turnWait = 0.0
-      f.tDur = cl(0.3 + Abs(e) / 3.14159 * 0.45, 0.34, 0.75)
-      if f.hover > 0 then f.tDur = f.tDur * 1.5
+      f.tDur = cl(0.55 + Abs(e) / 3.14159 * 0.6, 0.6, 1.15)
+      if f.hover > 0 then f.tDur = f.tDur * 1.3
     end if
   end if
   if f.h < 0 then f.h = f.h + m.TAU
@@ -395,34 +395,38 @@ sub drawFish(f as object)
   ' to the in-between width (meta thw), like the swimming views. Neighbouring turn views are blended only while the
   ' rotation is slow (under 3 degrees a frame, fading out by 6): at speed they're a new picture every frame anyway,
   ' and a blend there showed a doubled tail.
-  wPc = 0.0 : wPs = 0.0 : tc = [0, 0, 0, 0] : tsx = [1.0, 1.0, 1.0, 1.0] : wt0 = 1.0 : wt1 = 0.0
+  wPc = 0.0 : wPm = 0.0 : wPs = 0.0 : tc = [0, 0, 0, 0, 0, 0] : tsx = [1.0, 1.0, 1.0, 1.0, 1.0, 1.0] : wt0 = 1.0 : wt1 = 0.0
   dpf = Abs(f.h - f.hPrev) : if dpf > 3.14159 then dpf = m.TAU - dpf
   f.hPrev = f.h
   if f.tT >= 0 then
     p = cl(f.tT, 0, 1) : tl = m.fm.turn
-    wPc = cl(p / tl.cin, 0, 1) * (1 - cl((p - tl.csa) / (tl.csb - tl.csa), 0, 1))
-    wPs = cl((p - tl.csa) / (tl.csb - tl.csa), 0, 1) * (1 - cl((p - tl.sa) / (tl.sb - tl.sa), 0, 1))
+    ' the poses in turn: C wind-up, M mid-whip, S power stroke (each fading into the next)
+    wPc = cl(p / tl.cin, 0, 1) * (1 - cl((p - tl.cma) / (tl.cmb - tl.cma), 0, 1))
+    wPm = cl((p - tl.cma) / (tl.cmb - tl.cma), 0, 1) * (1 - cl((p - tl.msa) / (tl.msb - tl.msa), 0, 1))
+    wPs = cl((p - tl.msa) / (tl.msb - tl.msa), 0, 1) * (1 - cl((p - tl.sa) / (tl.sb - tl.sa), 0, 1))
     nT = m.fm.nT : side = 0 : if f.tE > 0 then side = 1
     tf = f.h / m.TAU * nT : ti = Int(tf) : ta = tf - ti : ti = ti mod nT : ti2 = (ti + 1) mod nT
     bl = cl((6 - dpf * 57.2958) / 3, 0, 1)
     near0 = 0.0 : if ta < 0.5 then near0 = 1.0
     wt0 = (1 - ta) * bl + (1 - bl) * near0 : wt1 = 1 - wt0
     tb = nH * nF : thw = m.fm.thw : tk = m.fm.tk
-    bC = side * nT : bS = (2 + side) * nT
-    tc = [tb + bC + ti, tb + bC + ti2, tb + bS + ti, tb + bS + ti2]
-    wC = thw[bC + ti] * (1 - ta) + thw[bC + ti2] * ta : wSw = thw[bS + ti] * (1 - ta) + thw[bS + ti2] * ta
-    tsx = [tk * wC / thw[bC + ti], tk * wC / thw[bC + ti2], tk * wSw / thw[bS + ti], tk * wSw / thw[bS + ti2]]
+    for pi = 0 to 2
+      bp = (pi * 2 + side) * nT
+      wP = thw[bp + ti] * (1 - ta) + thw[bp + ti2] * ta
+      tc[pi * 2] = tb + bp + ti : tc[pi * 2 + 1] = tb + bp + ti2
+      tsx[pi * 2] = tk * wP / thw[bp + ti] : tsx[pi * 2 + 1] = tk * wP / thw[bp + ti2]
+    end for
   end if
   ' candidate views: (new / old heading) x (swim frame f0 / f1), and the two nearest of each turn pose; the four
   ' heaviest are drawn, views under 2% dropped and the rest renormalised: the heaviest as the opaque base, each further
   ' one "over" it at w / (sum of weights so far), which gives each its weight on opaque pixels
-  t = f.ht : sw = cl(1 - wPc - wPs, 0, 1) : tkk = m.fm.tk
-  cells = [f.hd * nF + f0, f.hd * nF + f1, f.hp * nF + f0, f.hp * nF + f1, tc[0], tc[1], tc[2], tc[3]]
-  sxs = [sxd, sxd, sxp, sxp, tsx[0], tsx[1], tsx[2], tsx[3]]
-  sya = [1.0, 1.0, 1.0, 1.0, tkk, tkk, tkk, tkk]
-  ws = [sw * t * (1 - b), sw * t * b, sw * (1 - t) * (1 - b), sw * (1 - t) * b, wPc * wt0, wPc * wt1, wPs * wt0, wPs * wt1]
-  order = [0, 1, 2, 3, 4, 5, 6, 7]
-  for i = 1 to 7        ' sort by weight, heaviest first
+  t = f.ht : sw = cl(1 - wPc - wPm - wPs, 0, 1) : tkk = m.fm.tk
+  cells = [f.hd * nF + f0, f.hd * nF + f1, f.hp * nF + f0, f.hp * nF + f1, tc[0], tc[1], tc[2], tc[3], tc[4], tc[5]]
+  sxs = [sxd, sxd, sxp, sxp, tsx[0], tsx[1], tsx[2], tsx[3], tsx[4], tsx[5]]
+  sya = [1.0, 1.0, 1.0, 1.0, tkk, tkk, tkk, tkk, tkk, tkk]
+  ws = [sw * t * (1 - b), sw * t * b, sw * (1 - t) * (1 - b), sw * (1 - t) * b, wPc * wt0, wPc * wt1, wPm * wt0, wPm * wt1, wPs * wt0, wPs * wt1]
+  order = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
+  for i = 1 to 9        ' sort by weight, heaviest first
     j = i
     while j > 0
       if ws[order[j]] <= ws[order[j - 1]] then exit while

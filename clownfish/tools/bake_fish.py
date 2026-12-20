@@ -10,9 +10,10 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 IMG = os.path.join(ROOT, 'roku', 'images'); TMP = '/tmp/clownfish_bake'
 BLENDER = '/Applications/Blender.app/Contents/MacOS/Blender'
 def opt(name, default): return sys.argv[sys.argv.index(name) + 1] if name in sys.argv else default
-NH, NF = int(opt('--headings', 16)), int(opt('--frames', 16)); CELL = opt('--cell', '290x262'); SAMPLES = opt('--samples', 96)
+NH, NF = int(opt('--headings', 12)), int(opt('--frames', 16)); CELL = opt('--cell', '290x262'); SAMPLES = opt('--samples', 96)
 BEND = .5   # the turn poses: body curved into a C, one each way
-NT, TCELL = int(opt('--turn-headings', 36)), opt('--turn-cell', '200x210')   # turn poses every 10 degrees, at lower resolution (seen only mid-turn)
+NT, TCELL = int(opt('--turn-headings', 72)), opt('--turn-cell', '170x180')   # turn poses every 5 degrees, at lower resolution (seen only mid-turn)
+POSES = ('C', 'M', 'S')   # wind-up, mid-whip, power stroke
 TW, TH = [int(v) for v in TCELL.split('x')]
 TILT = float(opt('--tilt', 0))   # the most the TV tilts a fish (rad); sheet gaps are sized for it. 0: fish are never rotated
 CW, CH = [int(v) for v in CELL.split('x')]
@@ -27,7 +28,7 @@ if '--pack-only' not in sys.argv and '--turn-only' not in sys.argv:
     runs += [(f'f{f:02d}', ['--headings', heads, '--cell', CELL, '--phase', str(f / NF)]) for f in range(NF)]
 if '--pack-only' not in sys.argv and '--swim-only' not in sys.argv:
     # the two phases of a turn (C wind-up, S power stroke), each for both turn directions
-    runs += [(f't{st}{k}', ['--headings', theads, '--cell', TCELL, '--phase', '0', '--pose', st, '--dir', str(d)]) for st in ('C', 'S') for k, d in ((0, -1), (1, 1))]
+    runs += [(f't{st}{k}', ['--headings', theads, '--cell', TCELL, '--phase', '0', '--pose', st, '--dir', str(d)]) for st in POSES for k, d in ((0, -1), (1, 1))]
 for tag, extra in runs:
     # one Blender run per swim frame (or turn pose) renders all the headings for it
     subprocess.run([BLENDER, '-b', '-P', os.path.join(ROOT, 'blender', 'fish_model.py'), '--', '--out', f'{TMP}/{tag}.png',
@@ -37,10 +38,10 @@ for tag, extra in runs:
 # pack: cell order = heading * NF + frame (what ClownScene.brs expects)
 views = []
 # order: swim frames (heading * NF + frame), then the turn poses (NH * NF + (pose * 2 + side) * NT + turn heading;
-# pose 0 = C wind-up, 1 = S power stroke; side 0 = turning left, i.e. heading decreasing). Each crop keeps the fish
+# pose 0 = C wind-up, 1 = M mid-whip, 2 = S power stroke; side 0 = turning left, i.e. heading decreasing). Each crop keeps the fish
 # centre as its anchor.
 def fname(tag, deg): return f'{TMP}/{tag}_h{int(deg):03d}.png'
-src = [(fname(f'f{f:02d}', h * 360 / NH), CW, CH) for h in range(NH) for f in range(NF)] + [(fname(f't{st}{k}', h * 360 / NT), TW, TH) for st in ('C', 'S') for k in (0, 1) for h in range(NT)]
+src = [(fname(f'f{f:02d}', h * 360 / NH), CW, CH) for h in range(NH) for f in range(NF)] + [(fname(f't{st}{k}', h * 360 / NT), TW, TH) for st in POSES for k in (0, 1) for h in range(NT)]
 for path, CW_, CH_ in src:
         im = Image.open(path).convert('RGBA')
         bb = im.getchannel('A').point(lambda v: 255 if v > 3 else 0).getbbox() or (0, 0, 2, 2)
@@ -88,10 +89,10 @@ hw = [cells[h * NF][3] for h in range(NH)]
 # max(w, h) / 4.352, and the turn views (taller than wide) are drawn tk = that ratio larger (it was taken from the
 # widths, which drew them ~5% too big: the fish jumped in size going into and out of a turn)
 pxu = max(CW, CH) / (3.4 * 1.28); pxuT = max(TW, TH) / (3.4 * 1.28)
-nS = NH * NF; thw = [cells[nS + i][3] for i in range(4 * NT)]          # each turn view's width (stretch between angles)
+nS = NH * NF; thw = [cells[nS + i][3] for i in range(2 * len(POSES) * NT)]          # each turn view's width (stretch between angles)
 # the turn timeline (fractions of the turn): the TV app and clownfish/tools/turn_sim.py both read it from here
-turn = dict(cin=.1, csa=.38, csb=.5, sa=.72, sb=.86, rin=.14, rout=.22, rotEnd=.75)
-meta['fish'] = dict(sheets=sheet_meta, cells=cells, nH=NH, nF=NF, nT=NT, poses=2, tk=round(pxu / pxuT, 4), thw=thw, turn=turn, beat=1.7, tilt=TILT, hw=hw, pxu=round(pxu, 3), scale=round(1920 / 4.5 / side_w, 3))
+turn = dict(cin=.12, cma=.28, cmb=.4, msa=.4, msb=.52, sa=.66, sb=.84, rin=.16, rout=.24, rotEnd=.78)
+meta['fish'] = dict(sheets=sheet_meta, cells=cells, nH=NH, nF=NF, nT=NT, poses=len(POSES), tk=round(pxu / pxuT, 4), thw=thw, turn=turn, beat=1.7, tilt=TILT, hw=hw, pxu=round(pxu, 3), scale=round(1920 / 4.5 / side_w, 3))
 json.dump(meta, open(meta_p, 'w'), separators=(',', ':'))
 tex = sum(s['w'] * s['h'] * 4 for s in sheet_meta) / 1048576
 print(f'{len(views)} views in {len(sheets)} sheets, {tex:.1f} MB of textures; display scale {meta["fish"]["scale"]}')

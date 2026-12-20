@@ -18,7 +18,7 @@ def draw(out, ci, op, sx, sy, cx, cy, k):
     im, ax, ay = view(ci); im = im.resize((max(1, round(im.size[0] * sx * k)), max(1, round(im.size[1] * sy * k))), Image.BILINEAR)
     if op < 1: im.putalpha(im.getchannel('A').point(lambda v: int(v * op)))
     out.alpha_composite(im, (int(round(cx - ax * sx * k)), int(round(cy - ay * sy * k))))
-E = math.radians(float(opt('--turn', 162))); dur = float(opt('--dur', .62)); N = int(opt('--frames', 20)); side = 1
+E = math.radians(float(opt('--turn', 162))); dur = float(opt('--dur', min(1.15, max(.6, .55 + float(opt('--turn', 162)) / 180 * .6)))); N = int(opt('--frames', 20)); side = 1
 h0 = .3; dt = 1 / 30; ph = 3.03; phSet = False
 TL = fm['turn']
 def rot(p):
@@ -31,13 +31,13 @@ frames = []; prev = None; out_rows = []; hprev = h0; T = 0.0
 nfr = int(dur / dt) + 8
 for n in range(nfr):
     p = cl(n * dt / dur, 0, 1); h = h0 + E * rot(p)
-    if p > .7 and not phSet: phSet = True; ph = 6.17
-    ph = (ph + TAU * 1.7 * (1.6 if .55 < p < 1 else 1) * dt) % TAU
+    if p > .6 and not phSet: phSet = True; ph = 6.17
+    ph = (ph + TAU * 1.7 * (1.6 if .5 < p < 1 else 1) * dt) % TAU
+    r = lambda a, b: cl((p - TL[a]) / (TL[b] - TL[a]), 0, 1)
     if p < 1:
-        wC = cl(p / TL['cin'], 0, 1) * (1 - cl((p - TL['csa']) / (TL['csb'] - TL['csa']), 0, 1))
-        wS = cl((p - TL['csa']) / (TL['csb'] - TL['csa']), 0, 1) * (1 - cl((p - TL['sa']) / (TL['sb'] - TL['sa']), 0, 1))
-    else: wC = wS = 0
-    sw = cl(1 - wC - wS, 0, 1)
+        wC = cl(p / TL['cin'], 0, 1) * (1 - r('cma', 'cmb')); wM = r('cma', 'cmb') * (1 - r('msa', 'msb')); wS = r('msa', 'msb') * (1 - r('sa', 'sb'))
+    else: wC = wM = wS = 0
+    sw = cl(1 - wC - wM - wS, 0, 1)
     hf = h / TAU * nH; hd = int(hf + .5) % nH; i0 = int(hf) % nH; a = hf - int(hf); wT = hw[i0] * (1 - a) + hw[(i0 + 1) % nH] * a
     ff = ph / TAU * nF; f0 = int(ff) % nF; b = ff - int(ff); f1 = (f0 + 1) % nF
     tf = h / TAU * nT; t0 = int(tf) % nT; t1 = (t0 + 1) % nT; ta = tf - int(tf); tb = nH * nF
@@ -51,7 +51,7 @@ for n in range(nfr):
         base = (pose * 2 + side) * nT
         return tk * (thw[base + t0] * (1 - ta) + thw[base + t1] * ta) / thw[base + ti]
     cand = [(hd * nF + f0, sw * (1 - b), wT / hw[hd], 1), (hd * nF + f1, sw * b, wT / hw[hd], 1)]
-    for pose, wp in ((0, wC), (1, wS)):
+    for pose, wp in ((0, wC), (1, wM), (2, wS)):
         for ti, wt in ((t0, wt0), (t1, wt1)):
             cand.append((tb + (pose * 2 + side) * nT + ti, wp * wt, tsx(pose, ti), tk))
     th = .02
@@ -63,7 +63,7 @@ for n in range(nfr):
     A = np.asarray(out.convert('RGB')).astype(np.float32)
     if prev is not None:
         diff = np.abs(A - prev).mean()
-        out_rows.append((n, round(p, 2), round(diff, 2), round(dpf, 1), '+'.join(f'{"swim" if c[0] < tb else ("C" if c[0] < tb + 2 * nT else "S")}{c[1]:.2f}' for c in cand)))
+        out_rows.append((n, round(p, 2), round(diff, 2), round(dpf, 1), '+'.join(f'{"swim" if c[0] < tb else "CMS"[(c[0] - tb) // (2 * nT)]}{c[1]:.2f}' for c in cand)))
     prev = A
 for r in out_rows: print(*r)
 d = [r[2] for r in out_rows if r[1] < 1]; med = float(np.median(d))

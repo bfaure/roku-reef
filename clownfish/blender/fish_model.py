@@ -129,6 +129,11 @@ def pose(phase):
             # a C: everything ahead of the pivot (~38% back) swings in with the head, everything behind with the tail
             shape = (c * c) * np.where(c < 0, 1.6, 1.15)
             off = off * .3 + inside * LEN * .62 * shape
+        elif POSE == 'M':
+            # mid-whip, between the C and the S: the front still curved in, the tail sweeping back across the
+            # centre line (just past it, on its way out)
+            front = np.where(c < 0, c * c * 1.6, 0) ; rear = np.clip(u - .45, 0, None) ** 1.7
+            off = off * .25 + inside * LEN * (.55 * front + .25 * np.where(c > 0, c * c, 0) - .45 * rear)
         else:
             # an S: the front stays curved in, the rear (tail and peduncle) is flung out to the other side
             front = np.where(c < 0, c * c * 1.6, 0) ; rear = np.clip(u - .45, 0, None) ** 1.7
@@ -147,7 +152,7 @@ def pose(phase):
         if POSE:
             # turning: the fin on the inside of the turn flares out (brake and pivot), the outside one tucks in
             ins = (side == -TDIR)
-            a = math.radians((68 if ins else 14) if POSE == 'C' else (45 if ins else 30))
+            a = math.radians({'C': (68, 14), 'M': (56, 22), 'S': (45, 30)}[POSE][0 if ins else 1])
         ob.rotation_euler = (0, 0, -side * a)
 
 # ---------------------------------------------------------------- camera & light (as in the anemone scene)
