@@ -12,17 +12,17 @@ BLENDER = '/Applications/Blender.app/Contents/MacOS/Blender'
 def opt(name, default): return sys.argv[sys.argv.index(name) + 1] if name in sys.argv else default
 NH, NF = int(opt('--headings', 12)), int(opt('--frames', 16)); CELL = opt('--cell', '290x262'); SAMPLES = opt('--samples', 96)
 BEND = .5   # the turn poses: body curved into a C, one each way
-NT, TCELL = int(opt('--turn-headings', 64)), opt('--turn-cell', '190x200')   # turn poses every 5.6 degrees (~34 a second at turning speed)
+NT, TCELL = int(opt('--turn-headings', 64)), opt('--turn-cell', '176x186')   # turn poses every 5.6 degrees (~34 a second at turning speed)
 # hover: a fish holding still makes small, quick tail movements and sculls with its pectorals (slow-motion swimming
 # showed only ~12 tail positions a second): its own cycle, small tail amplitude, stronger fin strokes
-NHF, HCELL, HAMP, HPECT = int(opt('--hover-frames', 10)), opt('--hover-cell', '250x226'), .025, 1.25
+NHF, HCELL, HAMP, HPECT = int(opt('--hover-frames', 10)), opt('--hover-cell', '232x210'), .025, 1.25
 HW, HH = [int(v) for v in HCELL.split('x')]
 POSES = ('C', 'M', 'S')   # wind-up, mid-whip, power stroke
 TW, TH = [int(v) for v in TCELL.split('x')]
 TILT = float(opt('--tilt', 0))   # the most the TV tilts a fish (rad); sheet gaps are sized for it. 0: fish are never rotated
 CW, CH = [int(v) for v in CELL.split('x')]
 heads = ','.join(str(round(h * 360 / NH, 3)) for h in range(NH))
-PARTIAL = any(a in sys.argv for a in ('--pack-only', '--turn-only', '--swim-only', '--hover-only'))   # keep earlier renders
+PARTIAL = any(a in sys.argv for a in ('--pack-only', '--turn-only', '--swim-only', '--hover-only', '--ends-only'))   # keep earlier renders
 if not PARTIAL:
   shutil.rmtree(TMP, ignore_errors=True)
 os.makedirs(TMP, exist_ok=True)
@@ -35,6 +35,13 @@ if '--pack-only' not in sys.argv and '--swim-only' not in sys.argv and '--hover-
     runs += [(f't{st}{k}', ['--headings', theads, '--cell', TCELL, '--phase', '0', '--pose', st, '--dir', str(d)]) for st in POSES for k, d in ((0, -1), (1, 1))]
 if '--pack-only' not in sys.argv and '--turn-only' not in sys.argv and '--swim-only' not in sys.argv:
     runs += [(f'v{g:02d}', ['--headings', heads, '--cell', HCELL, '--phase', str(g / NHF), '--amp', str(HAMP), '--pect', str(HPECT)]) for g in range(NHF)]
+# going into and out of a turn: in-between poses at the swimming headings only (turns start and end on them):
+# entry: a quarter, half and three-quarter C; exit: two-thirds and one-third S
+ENTRY, EXIT = (.25, .5, .75), (.66, .33)
+if '--pack-only' not in sys.argv and '--turn-only' not in sys.argv and '--swim-only' not in sys.argv and '--hover-only' not in sys.argv:
+    runs += [(f'e{st}{k}', ['--headings', heads, '--cell', TCELL, '--phase', '0', '--pose', 'C', '--dir', str(d), '--curl', str(c)]) for st, c in enumerate(ENTRY) for k, d in ((0, -1), (1, 1))]
+    runs += [(f'x{st}{k}', ['--headings', heads, '--cell', TCELL, '--phase', '0', '--pose', 'S', '--dir', str(d), '--curl', str(c)]) for st, c in enumerate(EXIT) for k, d in ((0, -1), (1, 1))]
+if '--ends-only' in sys.argv: runs = [(f'e{st}{k}', ['--headings', heads, '--cell', TCELL, '--phase', '0', '--pose', 'C', '--dir', str(d), '--curl', str(c)]) for st, c in enumerate(ENTRY) for k, d in ((0, -1), (1, 1))] + [(f'x{st}{k}', ['--headings', heads, '--cell', TCELL, '--phase', '0', '--pose', 'S', '--dir', str(d), '--curl', str(c)]) for st, c in enumerate(EXIT) for k, d in ((0, -1), (1, 1))]
 if '--hover-only' in sys.argv: runs = [r for r in runs if r[0].startswith('v')]
 for tag, extra in runs:
     # one Blender run per swim frame (or turn pose) renders all the headings for it
@@ -49,7 +56,10 @@ views = []
 # centre as its anchor.
 def fname(tag, deg): return f'{TMP}/{tag}_h{int(deg):03d}.png'
 src = [(fname(f'f{f:02d}', h * 360 / NH), CW, CH) for h in range(NH) for f in range(NF)] + [(fname(f't{st}{k}', h * 360 / NT), TW, TH) for st in POSES for k in (0, 1) for h in range(NT)] \
-    + [(fname(f'v{g:02d}', h * 360 / NH), HW, HH) for h in range(NH) for g in range(NHF)]   # hover views last: base + heading * NHF + frame
+    + [(fname(f'v{g:02d}', h * 360 / NH), HW, HH) for h in range(NH) for g in range(NHF)] \
+    + [(fname(f'e{st}{k}', h * 360 / NH), TW, TH) for st in range(len(ENTRY)) for k in (0, 1) for h in range(NH)] \
+    + [(fname(f'x{st}{k}', h * 360 / NH), TW, TH) for st in range(len(EXIT)) for k in (0, 1) for h in range(NH)]
+# after the hover views: entry poses (base + (stage * 2 + side) * NH + heading), then exit poses (same layout)
 for path, CW_, CH_ in src:
         im = Image.open(path).convert('RGBA')
         bb = im.getchannel('A').point(lambda v: 255 if v > 3 else 0).getbbox() or (0, 0, 2, 2)
@@ -101,7 +111,7 @@ nS = NH * NF; thw = [cells[nS + i][3] for i in range(2 * len(POSES) * NT)]      
 # the turn timeline (fractions of the turn): the TV app and clownfish/tools/turn_sim.py both read it from here
 turn = dict(cin=.12, cma=.28, cmb=.4, msa=.4, msb=.52, sa=.66, sb=.84, rin=.16, rout=.24, rotEnd=.78)
 pxuH = max(HW, HH) / (3.4 * 1.28)
-meta['fish'] = dict(sheets=sheet_meta, cells=cells, nH=NH, nF=NF, nT=NT, nHF=NHF, hk=round(pxu / pxuH, 4), hoverBeat=3.0, poses=len(POSES), tk=round(pxu / pxuT, 4), thw=thw, turn=turn, beat=1.7, tilt=TILT, hw=hw, pxu=round(pxu, 3), scale=round(1920 / 4.5 / side_w, 3))
+meta['fish'] = dict(sheets=sheet_meta, cells=cells, nH=NH, nF=NF, nT=NT, nHF=NHF, nEntry=len(ENTRY), nExit=len(EXIT), hk=round(pxu / pxuH, 4), hoverBeat=3.0, poses=len(POSES), tk=round(pxu / pxuT, 4), thw=thw, turn=turn, beat=1.7, tilt=TILT, hw=hw, pxu=round(pxu, 3), scale=round(1920 / 4.5 / side_w, 3))
 json.dump(meta, open(meta_p, 'w'), separators=(',', ':'))
 tex = sum(s['w'] * s['h'] * 4 for s in sheet_meta) / 1048576
 print(f'{len(views)} views in {len(sheets)} sheets, {tex:.1f} MB of textures; display scale {meta["fish"]["scale"]}')

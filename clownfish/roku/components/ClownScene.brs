@@ -213,7 +213,7 @@ function newFish(i as integer) as object
   an = m.meta.anchors[Int(Rnd(0) * m.meta.anchors.Count())]
   f = {i: i, X: an[0] + rr(-1, 1), Y: an[1] + rr(-1, 1), Z: an[2] + rr(0.2, 0.9), h: rr(0, m.TAU), v: 0.0, vz: 0.0, ph: rr(0, m.TAU)}
   f.tX = f.X : f.tY = f.Y : f.tZ = f.Z : f.timer = 0.0 : f.hover = 0.0 : f.tint = -1 : f.slot = -1 : f.legK = 1.0
-  f.tT = -1.0 : f.h0 = f.h : f.tE = 0.0 : f.tDur = 0.3 : f.boost = 1.0 : f.phSet = true : f.turnWait = 0.0 : f.hPrev = f.h : f.hph = rr(0, m.TAU) : f.dom = -1 : f.mode = "swim" : f.mt = 1.0
+  f.tT = -1.0 : f.h0 = f.h : f.tE = 0.0 : f.tDur = 0.3 : f.boost = 1.0 : f.phSet = true : f.turnWait = 0.0 : f.hPrev = f.h : f.hph = rr(0, m.TAU) : f.dom = -1 : f.mode = "swim" : f.mt = 1.0 : f.hs = 0 : f.he = 0
   f.hd = Int(f.h / m.TAU * m.meta.fish.nH + 0.5) mod m.meta.fish.nH : f.hp = f.hd : f.ht = 1.0
   f.sx = 960.0 : f.sy = 540.0 : f.sk = 1.0 : f.dist = 20.0
   f.g = m.world.createChild("Group")
@@ -291,7 +291,7 @@ sub updFish(f as object, dt as float)
   if f.hover > 0 then f.hover = f.hover - dt
   dx = f.tX - f.X : dy = f.tY - f.Y : dz = f.tZ - f.Z
   d = Sqr(dx * dx + dy * dy)
-  if f.hover <= 0 and (f.timer < 0 or (d < 0.25 and Abs(dz) < 0.25)) then pickTarget(f)
+  if f.hover <= 0 and (f.timer < 0 or (d < 0.6 and Abs(dz) < 0.4)) then pickTarget(f)
   want = 0.0
   if f.hover <= 0 then want = cl(d / 1.5, 0, 1) * 1.05 * f.legK
   ' keeping apart: a fish closer than ~2 body widths to another eases away sideways, and one coming up behind another
@@ -331,7 +331,9 @@ sub updFish(f as object, dt as float)
       spdK = 1.7 - 0.7 * (p - 0.56) / 0.29
     end if
     if p > 0.5 then f.boost = 1.6
-    if p > 0.6 and not f.phSet then
+    ' the swim cycle resumes (after the exit poses) with the tail on the outside, matching the last S pose
+    tl = m.fm.turn : mS2 = (tl.sa + tl.sb) / 2 + 0.08 / f.tDur
+    if p > mS2 and not f.phSet then
       f.phSet = true : f.ph = 3.03 : if f.tE > 0 then f.ph = 6.17
     end if
     if f.tT >= 1 then f.tT = -1.0
@@ -348,8 +350,17 @@ sub updFish(f as object, dt as float)
     if dph > 3.14159 then dph = dph - m.TAU
     if dph < -3.14159 then dph = dph + m.TAU
     if Abs(e) > 0.21 and (f.hover <= 0 or Abs(e) > 1.2) then f.turnWait = f.turnWait + dt else f.turnWait = 0.0
-    if Abs(e) > 0.21 and (f.hover <= 0 or Abs(e) > 1.2) and (Abs(dph) < 0.5 or f.turnWait > 0.35) then
-      f.h0 = f.h : f.tE = e : f.tT = 0.0 : f.phSet = false : f.turnWait = 0.0
+    ' a turn ends exactly on one of the swimming directions (the in-between poses for going into and coming out of a
+    ' turn are rendered at those), so a fish always swims in the direction its picture shows
+    stp = m.TAU / m.fm.nH : hEnd = Int((f.h + e) / stp + 0.5) * stp
+    tE = hEnd - f.h
+    if tE > 3.14159 then tE = tE - m.TAU
+    if tE < -3.14159 then tE = tE + m.TAU
+    if Abs(e) > 0.21 and Abs(tE) > 0.05 and (f.hover <= 0 or Abs(e) > 1.2) and (Abs(dph) < 0.5 or f.turnWait > 0.35) then
+      f.h0 = f.h : f.tE = tE : f.tT = 0.0 : f.phSet = false : f.turnWait = 0.0
+      f.hs = Int(f.h / stp + 0.5) mod m.fm.nH
+      he = Int(hEnd / stp + 0.5) mod m.fm.nH : if he < 0 then he = he + m.fm.nH
+      f.he = he
       f.tDur = cl(0.55 + Abs(e) / 3.14159 * 0.6, 0.6, 1.15)
       if f.hover > 0 then f.tDur = f.tDur * 1.3
     end if
@@ -490,8 +501,11 @@ sub drawFish(f as object)
     ' each hand-off lasts ~0.045 s (2-3 frames), centred where the timeline puts it: cross-fading two body shapes over
     ' 8-12 frames at 60 fps showed the tail in two places
     hwT = 0.0225 / f.tDur
-    mC = (tl.cma + tl.cmb) / 2 : mM = (tl.msa + tl.msb) / 2 : mS = (tl.sa + tl.sb) / 2
-    wPc = cl(p / (2 * hwT), 0, 1) * (1 - cl((p - mC + hwT) / (2 * hwT), 0, 1))
+    ' S -> swimming happens after the exit poses (see below), ~0.12 s later than the timeline's S hand-off
+    pxT = 0.12 / f.tDur
+    mC = (tl.cma + tl.cmb) / 2 : mM = (tl.msa + tl.msb) / 2 : mS = (tl.sa + tl.sb) / 2 + pxT * 2 / 3 - hwT
+    ' the full C comes in right after the entry poses (first ~0.12 s), the S leaves as the exit poses end
+    wPc = cl((p - pxT + 2 * hwT) / (2 * hwT), 0, 1) * (1 - cl((p - mC + hwT) / (2 * hwT), 0, 1))
     wPm = cl((p - mC + hwT) / (2 * hwT), 0, 1) * (1 - cl((p - mM + hwT) / (2 * hwT), 0, 1))
     wPs = cl((p - mM + hwT) / (2 * hwT), 0, 1) * (1 - cl((p - mS + hwT) / (2 * hwT), 0, 1))
     nT = m.fm.nT : side = 0 : if f.tE > 0 then side = 1
@@ -521,8 +535,34 @@ sub drawFish(f as object)
   sxs = [sxd, sxd, sxp, sxp, tsx[0], tsx[1], tsx[2], tsx[3], tsx[4], tsx[5], sxd * hk, sxd * hk, sxp * hk, sxp * hk]
   sya = [1.0, 1.0, 1.0, 1.0, tkk, tkk, tkk, tkk, tkk, tkk, hk, hk, hk, hk]
   ws = [swS * t * (1 - b), swS * t * b, swS * (1 - t) * (1 - b), swS * (1 - t) * b, wPc * wt0, wPc * wt1, wPm * wt0, wPm * wt1, wPs * wt0, wPs * wt1, swH * t * (1 - gb), swH * t * gb, swH * (1 - t) * (1 - gb), swH * (1 - t) * gb]
-  order = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]
-  for i = 1 to 13       ' sort by weight, heaviest first
+  ' going into a turn: swimming -> a quarter, half, three-quarter C (at the start direction) over the first ~0.12 s,
+  ' then the full C turn views; coming out: the S turn views -> two-thirds, one-third S (at the end direction) ->
+  ' swimming. Each step is a single picture (a new one every 2-3 frames), so nothing is shown twice.
+  eCell = -1
+  if f.tT >= 0 then
+    pE = 0.12 / f.tDur : pq = cl(f.tT, 0, 1) : sd = 0 : if f.tE > 0 then sd = 1
+    eB = nH * nF + 6 * m.fm.nT + nH * m.fm.nHF
+    if pq < pE then
+      k = Int(pq / pE * 4)
+      if k >= 1 then eCell = eB + ((k - 1) * 2 + sd) * nH + f.hs
+    else
+      mSx = (m.fm.turn.sa + m.fm.turn.sb) / 2 : pX = 0.12 / f.tDur
+      if pq >= mSx and pq < mSx + pX * 2 / 3 then
+        k = Int((pq - mSx) / (pX / 3)) : if k > 1 then k = 1
+        eCell = eB + 6 * nH + (k * 2 + sd) * nH + f.he
+      end if
+    end if
+  end if
+  if eCell >= 0 then
+    for i = 0 to ws.Count() - 1
+      ws[i] = 0.0
+    end for
+    ws.Push(1.0) : cells.Push(eCell) : sxs.Push(m.fm.tk) : sya.Push(m.fm.tk)
+  else
+    ws.Push(0.0) : cells.Push(cells[0]) : sxs.Push(1.0) : sya.Push(1.0)
+  end if
+  order = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]
+  for i = 1 to 14       ' sort by weight, heaviest first
     j = i
     while j > 0
       if ws[order[j]] <= ws[order[j - 1]] then exit while

@@ -22,6 +22,7 @@ BEND = arg('--bend', 0.0, float)    # (old) turn pose: the body curved into a C 
 # a C, inside pectoral flared as a brake/pivot, outside one folded) or S (power stroke: the head still points in, the
 # tail whips across to the outside); --dir +1 = turning to the fish's right (heading increasing), -1 = to its left
 POSE = arg('--pose', ''); TDIR = arg('--dir', 1.0, float)
+CURL = arg('--curl', 1.0, float)   # how far into the pose (in-between poses for going into / coming out of a turn)
 CW, CH = [int(v) for v in arg('--cell', '480x320').split('x')]; SAMPLES = arg('--samples', 64, int)
 
 bpy.ops.wm.read_factory_settings(use_empty=True)
@@ -128,7 +129,7 @@ def pose(phase):
         if POSE == 'C':
             # a C: everything ahead of the pivot (~38% back) swings in with the head, everything behind with the tail
             shape = (c * c) * np.where(c < 0, 1.6, 1.15)
-            off = off * .3 + inside * LEN * .62 * shape
+            off = off * (1 - .7 * CURL) + CURL * inside * LEN * .62 * shape
         elif POSE == 'M':
             # mid-whip, between the C and the S: the front still curved in, the tail sweeping back across the
             # centre line (just past it, on its way out)
@@ -137,8 +138,8 @@ def pose(phase):
         else:
             # an S: the front stays curved in, the rear (tail and peduncle) is flung out to the other side
             front = np.where(c < 0, c * c * 1.6, 0) ; rear = np.clip(u - .45, 0, None) ** 1.7
-            off = off * .2 + inside * LEN * (.45 * front - 1.15 * rear)
-        co[:, 0] += np.sign(co[:, 0]) * -LEN * .045 * (c * c)
+            off = off * (1 - .8 * CURL) + CURL * inside * LEN * (.45 * front - 1.15 * rear)
+        co[:, 0] += np.sign(co[:, 0]) * -LEN * .045 * CURL * (c * c)
     elif BEND:
         c = u - .4
         off = off - BEND * LEN * (.55 * c * c * (1 + .8 * (c > 0)))
@@ -152,7 +153,8 @@ def pose(phase):
         if POSE:
             # turning: the fin on the inside of the turn flares out (brake and pivot), the outside one tucks in
             ins = (side == -TDIR)
-            a = math.radians({'C': (68, 14), 'M': (56, 22), 'S': (45, 30)}[POSE][0 if ins else 1])
+            full = {'C': (68, 14), 'M': (56, 22), 'S': (45, 30)}[POSE][0 if ins else 1]
+            a = (1 - CURL) * a + CURL * math.radians(full)
         ob.rotation_euler = (0, 0, -side * a)
 
 # ---------------------------------------------------------------- camera & light (as in the anemone scene)
