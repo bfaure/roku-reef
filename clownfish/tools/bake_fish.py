@@ -1,6 +1,11 @@
-# bake_fish.py: render the 3D clownfish (clownfish/blender/fish_model.py) at every heading x swim frame and pack the
-# views into sheets for the TV app, replacing the stand-in fish in clownfish/roku/images/meta.json.
-#   python3 clownfish/tools/bake_fish.py [--headings 16] [--frames 12] [--cell 300x200] [--samples 48]
+# bake_fish.py: render the 3D clownfish (clownfish/blender/fish_model.py) in every view the TV app needs and pack the
+# views into sheets, replacing the fish in clownfish/roku/images/meta.json:
+#   swimming      12 headings x 16 tail-beat frames                       (--headings, --frames, --cell 290x262)
+#   turn poses    C wind-up / M mid-whip / S power stroke x 2 directions x 64 angles  (--turn-headings, --turn-cell)
+#   hover/rowing  12 headings x 10 frames of pectoral sculling           (--hover-frames, --hover-cell)
+#   turn entry    3 part-curled C poses and 2 part-relaxed S poses at the 12 headings
+#   python3 clownfish/tools/bake_fish.py [--samples 96] [--swim-only | --turn-only | --hover-only | --ends-only | --pack-only]
+# (the --*-only flags re-render one group and re-pack, keeping the other renders in /tmp/clownfish_bake)
 # Each view is cropped to its content; all views share the fish's centre as anchor (ax, ay), so the TV can cross-fade
 # any two of them without the fish jumping. Sheets are at most 1920x1080 (the screen size: larger textures may be
 # scaled down on some Rokus).
