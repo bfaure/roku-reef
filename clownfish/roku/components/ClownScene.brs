@@ -60,7 +60,7 @@ sub init()
     m.sheetUri.Push(img(sh.uri))
   end for
   m.fish = []
-  for i = 0 to m.meta.nFish - 1
+  for i = 0 to m.meta.nFish - 1   ' (pickTarget looks at the fish created so far)
     m.fish.Push(newFish(i))
   end for
   m.cover = m.top.createChild("Rectangle") : m.cover.width = m.W : m.cover.height = m.H : m.cover.color = "0x020A05FF"
@@ -199,7 +199,7 @@ end function
 function newFish(i as integer) as object
   an = m.meta.anchors[Int(Rnd(0) * m.meta.anchors.Count())]
   f = {i: i, X: an[0] + rr(-1, 1), Y: an[1] + rr(-1, 1), Z: an[2] + rr(0.2, 0.9), h: rr(0, m.TAU), v: 0.0, vz: 0.0, ph: rr(0, m.TAU)}
-  f.tX = f.X : f.tY = f.Y : f.tZ = f.Z : f.timer = 0.0 : f.hover = 0.0 : f.tint = -1 : f.slot = -1
+  f.tX = f.X : f.tY = f.Y : f.tZ = f.Z : f.timer = 0.0 : f.hover = 0.0 : f.tint = -1 : f.slot = -1 : f.legK = 1.0
   f.tT = -1.0 : f.h0 = f.h : f.tE = 0.0 : f.tDur = 0.3 : f.boost = 1.0 : f.phSet = true : f.turnWait = 0.0 : f.hPrev = f.h
   f.hd = Int(f.h / m.TAU * m.meta.fish.nH + 0.5) mod m.meta.fish.nH : f.hp = f.hd : f.ht = 1.0
   f.sx = 960.0 : f.sy = 540.0 : f.sk = 1.0 : f.dist = 20.0
@@ -222,36 +222,76 @@ function newFish(i as integer) as object
   return f
 end function
 
-' next place to swim to: beside or just above a bulb near where the fish is, that's well inside the screen
+' next place to swim to: beside or just above a bulb near where the fish is, well inside the screen, and not where
+' another fish is or is heading (two fish never end up in the same spot). Each trip has its own pace: mostly ordinary
+' swimming at a slightly different speed, sometimes a slow meander or a quick dart, and fairly often a real pause,
+' hovering in place for a few seconds with just the fins working.
 sub pickTarget(f as object)
+  r = Rnd(0)
+  if r < 0.3 and f.hover <= 0 then
+    f.hover = rr(2, 6) : f.tX = f.X : f.tY = f.Y : f.tZ = f.Z : f.timer = f.hover + 0.5
+    return
+  end if
+  f.hover = 0.0
+  r = Rnd(0)
+  if r < 0.55 then
+    f.legK = rr(0.75, 1.1)
+  else if r < 0.8 then
+    f.legK = rr(0.4, 0.65)
+  else
+    f.legK = rr(1.35, 1.8)
+  end if
   ans = m.meta.anchors
-  for tries = 1 to 12
+  for tries = 1 to 16
     an = ans[Int(Rnd(0) * ans.Count())]
     dxa = an[0] - f.X : dya = an[1] - f.Y
-    if dxa * dxa + dya * dya < 49 or tries > 8 then
-      a = rr(0, m.TAU) : r = an[3] * rr(1.1, 2.2)
-      tX = an[0] + Cos(a) * r : tY = an[1] + Sin(a) * r
+    if dxa * dxa + dya * dya < 49 or tries > 10 then
+      a = rr(0, m.TAU) : rd = an[3] * rr(1.1, 2.2)
+      tX = an[0] + Cos(a) * rd : tY = an[1] + Sin(a) * rd
       tZ = an[2] + rr(-0.1, 0.7) : if Rnd(0) < 0.2 then tZ = an[2] + rr(0.9, 1.6)
       pp = proj(tX, tY, tZ)
-      if pp.x > 170 and pp.x < 1750 and pp.y > 140 and pp.y < 960 then
+      ok = pp.x > 170 and pp.x < 1750 and pp.y > 140 and pp.y < 960
+      if ok and m.fish <> invalid then
+        for each g in m.fish
+          if g.i <> f.i then
+            if dist3(tX, tY, tZ, g.X, g.Y, g.Z) < 2.6 or dist3(tX, tY, tZ, g.tX, g.tY, g.tZ) < 2.6 then ok = false
+          end if
+        end for
+      end if
+      if ok then
         f.tX = tX : f.tY = tY : f.tZ = tZ
         exit for
       end if
     end if
   end for
-  f.timer = rr(4, 10)
-  f.hover = 0.0
-  if Rnd(0) < 0.4 then f.hover = rr(1.5, 4.5)
+  f.timer = rr(5, 12)
 end sub
+
+function dist3(ax as float, ay as float, az as float, bx as float, by as float, bz as float) as float
+  return Sqr((ax - bx) * (ax - bx) + (ay - by) * (ay - by) + (az - bz) * (az - bz))
+end function
 
 sub updFish(f as object, dt as float)
   f.timer = f.timer - dt
   if f.hover > 0 then f.hover = f.hover - dt
   dx = f.tX - f.X : dy = f.tY - f.Y : dz = f.tZ - f.Z
   d = Sqr(dx * dx + dy * dy)
-  if f.timer < 0 or (d < 0.25 and Abs(dz) < 0.25) then pickTarget(f)
+  if f.hover <= 0 and (f.timer < 0 or (d < 0.25 and Abs(dz) < 0.25)) then pickTarget(f)
   want = 0.0
-  if f.hover <= 0 then want = cl(d / 1.5, 0, 1) * 1.05
+  if f.hover <= 0 then want = cl(d / 1.5, 0, 1) * 1.05 * f.legK
+  ' keeping apart: a fish closer than ~2 body widths to another eases away sideways, and one coming up behind another
+  ' slows down rather than swimming into it
+  for each g in m.fish
+    if g.i <> f.i then
+      ex = f.X - g.X : ey = f.Y - g.Y : ez = f.Z - g.Z : dd = Sqr(ex * ex + ey * ey + ez * ez)
+      if dd < 2.4 and dd > 0.01 then
+        pk = (2.4 - dd) * 0.5 * dt / dd
+        f.X = f.X + ex * pk : f.Y = f.Y + ey * pk : f.Z = f.Z + ez * pk * 0.5
+        ' g ahead of f (along f's heading)?
+        if -(ex * Cos(f.h) - ey * Sin(f.h)) > 0 then want = want * 0.45
+      end if
+    end if
+  end for
   ' turning, the way clownfish do it: hold a heading, then turn in one quick flick (eased in and out) when the target
   ' is more than ~12 degrees off. A slow, steady swivel showed each rendered view for several frames (robotic); a
   ' flick passes a new view nearly every frame. Hovering fish turn too, at a gentler pace.
