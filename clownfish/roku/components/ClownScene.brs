@@ -109,6 +109,18 @@ function rr(a as float, b as float) as float
   return a + (b - a) * Rnd(0)
 end function
 
+' how far through its rotation a turn is at point p (0..1) of the turn: the angular speed ramps up over rin, holds
+' steady, and ramps down over rout, done by rotEnd (meta.fish.turn; clownfish/tools/turn_sim.py uses the same). Steady
+' speed means each frame advances about the same angle: with a smooth-step profile the slow start and end held the
+' same picture for two frames and then jumped (a stutter)
+function turnRot(p as float) as float
+  tl = m.fm.turn
+  q = cl(p / tl.rotEnd, 0, 1) : r1 = tl.rin : r2 = tl.rout : v = 1 / (1 - r1 / 2 - r2 / 2)
+  if q < r1 then return v * q * q / (2 * r1)
+  if q < 1 - r2 then return v * (q - r1 / 2)
+  return 1 - v * (1 - q) * (1 - q) / (2 * r2)
+end function
+
 ' BrightScript has only Atn(x); result in (-pi, pi]
 function atan2(y as float, x as float) as float
   if x > 0 then return Atn(y / x)
@@ -188,7 +200,7 @@ function newFish(i as integer) as object
   an = m.meta.anchors[Int(Rnd(0) * m.meta.anchors.Count())]
   f = {i: i, X: an[0] + rr(-1, 1), Y: an[1] + rr(-1, 1), Z: an[2] + rr(0.2, 0.9), h: rr(0, m.TAU), v: 0.0, vz: 0.0, ph: rr(0, m.TAU)}
   f.tX = f.X : f.tY = f.Y : f.tZ = f.Z : f.timer = 0.0 : f.hover = 0.0 : f.tint = -1 : f.slot = -1
-  f.tT = -1.0 : f.h0 = f.h : f.tE = 0.0 : f.tDur = 0.3 : f.boost = 1.0 : f.phSet = true : f.turnWait = 0.0
+  f.tT = -1.0 : f.h0 = f.h : f.tE = 0.0 : f.tDur = 0.3 : f.boost = 1.0 : f.phSet = true : f.turnWait = 0.0 : f.hPrev = f.h
   f.hd = Int(f.h / m.TAU * m.meta.fish.nH + 0.5) mod m.meta.fish.nH : f.hp = f.hd : f.ht = 1.0
   f.sx = 960.0 : f.sy = 540.0 : f.sk = 1.0 : f.dist = 20.0
   f.g = m.world.createChild("Group")
@@ -250,8 +262,7 @@ sub updFish(f as object, dt as float)
   if f.tT >= 0 then
     f.tT = f.tT + dt / f.tDur
     p = cl(f.tT, 0, 1)
-    q = cl(p / 0.75, 0, 1) : k = q * q * (3 - 2 * q)
-    f.h = f.h0 + f.tE * k
+    f.h = f.h0 + f.tE * turnRot(p)
     if p < 0.2 then
       spdK = 1 - 0.7 * p / 0.2
     else if p < 0.45 then
@@ -325,7 +336,7 @@ sub setWin(win as object, cell as integer, op as float, sx as float, sy as float
     win.sx = sx : win.sy = sy : win.w.scale = [sx, sy]
   end if
   ' a view that contributes almost nothing isn't drawn at all (each one costs its full area in fill)
-  show = op > 0.04
+  show = op > 0.015
   if show <> win.on then
     win.on = show : win.w.visible = show
   end if
@@ -378,29 +389,38 @@ sub drawFish(f as object)
   hw = m.fm.hw : wT = hw[h0] * (1 - a) + hw[h1] * a
   sxd = wT / hw[f.hd] : sxp = wT / hw[f.hp]
   ff = f.ph / m.TAU * nF : f0 = Int(ff) : b = ff - f0 : f0 = f0 mod nF : f1 = (f0 + 1) mod nF
-  ' turning: the turn poses (every 10 degrees, rendered at lower resolution: drawn tk times larger). The C wind-up
-  ' fades in over the first 8% of the turn and hands over to the S power stroke at 40-47% (the tail whip), which gives
-  ' way to the normal swimming views at 72-82% (the swim cycle is set to match the S pose there, see updFish)
-  wPc = 0.0 : wPs = 0.0 : tc = [0, 0, 0, 0] : ta = 0.0
+  ' turning: the turn poses (every 10 degrees, rendered at lower resolution: drawn tk times larger), on the timeline in
+  ' meta.fish.turn: the C wind-up fades in, hands over to the S power stroke (the tail whip), which gives way to the
+  ' normal swimming views (the swim cycle is set to match the S pose there, see updFish). Each turn view is stretched
+  ' to the in-between width (meta thw), like the swimming views. Neighbouring turn views are blended only while the
+  ' rotation is slow (under 3 degrees a frame, fading out by 6): at speed they're a new picture every frame anyway,
+  ' and a blend there showed a doubled tail.
+  wPc = 0.0 : wPs = 0.0 : tc = [0, 0, 0, 0] : tsx = [1.0, 1.0, 1.0, 1.0] : wt0 = 1.0 : wt1 = 0.0
+  dpf = Abs(f.h - f.hPrev) : if dpf > 3.14159 then dpf = m.TAU - dpf
+  f.hPrev = f.h
   if f.tT >= 0 then
-    p = cl(f.tT, 0, 1)
-    wPc = cl(p / 0.08, 0, 1) * (1 - cl((p - 0.4) / 0.07, 0, 1))
-    wPs = cl((p - 0.4) / 0.07, 0, 1) * (1 - cl((p - 0.72) / 0.1, 0, 1))
+    p = cl(f.tT, 0, 1) : tl = m.fm.turn
+    wPc = cl(p / tl.cin, 0, 1) * (1 - cl((p - tl.csa) / (tl.csb - tl.csa), 0, 1))
+    wPs = cl((p - tl.csa) / (tl.csb - tl.csa), 0, 1) * (1 - cl((p - tl.sa) / (tl.sb - tl.sa), 0, 1))
     nT = m.fm.nT : side = 0 : if f.tE > 0 then side = 1
-    ' the nearest turn view only: the fish rotates ~10-12 degrees a frame mid-turn, so it's a new picture every frame;
-    ' blending two neighbours showed a doubled tail (in the power stroke the tail swings far between them)
-    tf = f.h / m.TAU * nT : ti = Int(tf + 0.5) mod nT : ta = 0.0 : ti2 = ti
-    tb = nH * nF
-    tc = [tb + side * nT + ti, tb + side * nT + ti2, tb + (2 + side) * nT + ti, tb + (2 + side) * nT + ti2]
+    tf = f.h / m.TAU * nT : ti = Int(tf) : ta = tf - ti : ti = ti mod nT : ti2 = (ti + 1) mod nT
+    bl = cl((6 - dpf * 57.2958) / 3, 0, 1)
+    near0 = 0.0 : if ta < 0.5 then near0 = 1.0
+    wt0 = (1 - ta) * bl + (1 - bl) * near0 : wt1 = 1 - wt0
+    tb = nH * nF : thw = m.fm.thw : tk = m.fm.tk
+    bC = side * nT : bS = (2 + side) * nT
+    tc = [tb + bC + ti, tb + bC + ti2, tb + bS + ti, tb + bS + ti2]
+    wC = thw[bC + ti] * (1 - ta) + thw[bC + ti2] * ta : wSw = thw[bS + ti] * (1 - ta) + thw[bS + ti2] * ta
+    tsx = [tk * wC / thw[bC + ti], tk * wC / thw[bC + ti2], tk * wSw / thw[bS + ti], tk * wSw / thw[bS + ti2]]
   end if
   ' candidate views: (new / old heading) x (swim frame f0 / f1), and the two nearest of each turn pose; the four
-  ' heaviest are drawn, views under 4% dropped and the rest renormalised: the heaviest as the opaque base, each further
+  ' heaviest are drawn, views under 2% dropped and the rest renormalised: the heaviest as the opaque base, each further
   ' one "over" it at w / (sum of weights so far), which gives each its weight on opaque pixels
-  t = f.ht : sw = cl(1 - wPc - wPs, 0, 1) : tk = m.fm.tk
+  t = f.ht : sw = cl(1 - wPc - wPs, 0, 1) : tkk = m.fm.tk
   cells = [f.hd * nF + f0, f.hd * nF + f1, f.hp * nF + f0, f.hp * nF + f1, tc[0], tc[1], tc[2], tc[3]]
-  sxs = [sxd, sxd, sxp, sxp, tk, tk, tk, tk]
-  sya = [1.0, 1.0, 1.0, 1.0, tk, tk, tk, tk]
-  ws = [sw * t * (1 - b), sw * t * b, sw * (1 - t) * (1 - b), sw * (1 - t) * b, wPc * (1 - ta), wPc * ta, wPs * (1 - ta), wPs * ta]
+  sxs = [sxd, sxd, sxp, sxp, tsx[0], tsx[1], tsx[2], tsx[3]]
+  sya = [1.0, 1.0, 1.0, 1.0, tkk, tkk, tkk, tkk]
+  ws = [sw * t * (1 - b), sw * t * b, sw * (1 - t) * (1 - b), sw * (1 - t) * b, wPc * wt0, wPc * wt1, wPs * wt0, wPs * wt1]
   order = [0, 1, 2, 3, 4, 5, 6, 7]
   for i = 1 to 7        ' sort by weight, heaviest first
     j = i
@@ -412,7 +432,7 @@ sub drawFish(f as object)
   acc = 0.0
   for i = 0 to 3
     k6 = order[i] : wk = ws[k6]
-    if wk < 0.04 and i > 0 then
+    if wk < 0.02 and i > 0 then
       setWin(f.wins[i], cells[k6], 0.0, 1.0, 1.0)
     else
       acc = acc + wk

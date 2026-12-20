@@ -84,7 +84,14 @@ side_w = CW * .78
 hw = [cells[h * NF][3] for h in range(NH)]
 # pxu: pixels per world unit in the renders (orthographic: the fish model is 3.4 units long, framed 1.28x that)
 # tk: how much bigger a turn view is drawn than a swim view (it was rendered at lower resolution)
-meta['fish'] = dict(sheets=sheet_meta, cells=cells, nH=NH, nF=NF, nT=NT, poses=2, tk=round(CW / TW, 4), beat=1.7, tilt=TILT, hw=hw, pxu=round(CW / (3.4 * 1.28), 3), scale=round(1920 / 4.5 / side_w, 3))
+# Blender fits the orthographic frame (3.4 * 1.28 units) to the LONGER side of the render: so pixels per unit is
+# max(w, h) / 4.352, and the turn views (taller than wide) are drawn tk = that ratio larger (it was taken from the
+# widths, which drew them ~5% too big: the fish jumped in size going into and out of a turn)
+pxu = max(CW, CH) / (3.4 * 1.28); pxuT = max(TW, TH) / (3.4 * 1.28)
+nS = NH * NF; thw = [cells[nS + i][3] for i in range(4 * NT)]          # each turn view's width (stretch between angles)
+# the turn timeline (fractions of the turn): the TV app and clownfish/tools/turn_sim.py both read it from here
+turn = dict(cin=.1, csa=.38, csb=.5, sa=.72, sb=.86, rin=.14, rout=.22, rotEnd=.75)
+meta['fish'] = dict(sheets=sheet_meta, cells=cells, nH=NH, nF=NF, nT=NT, poses=2, tk=round(pxu / pxuT, 4), thw=thw, turn=turn, beat=1.7, tilt=TILT, hw=hw, pxu=round(pxu, 3), scale=round(1920 / 4.5 / side_w, 3))
 json.dump(meta, open(meta_p, 'w'), separators=(',', ':'))
 tex = sum(s['w'] * s['h'] * 4 for s in sheet_meta) / 1048576
 print(f'{len(views)} views in {len(sheets)} sheets, {tex:.1f} MB of textures; display scale {meta["fish"]["scale"]}')
