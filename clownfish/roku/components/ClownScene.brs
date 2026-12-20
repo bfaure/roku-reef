@@ -54,7 +54,7 @@ sub init()
   m.dFar = m.items[0].d : m.dNear = m.items[m.items.Count() - 1].d
   m.cam = m.meta.cam
   m.fishK = 0.52
-  m.blankBy = {} : m.flk = [] : m.flkN = 0 : m.blankN = 0 : m.flkT = 0.0
+  m.stuck = "" : m.stayMax = 0.0 : m.vSum = 0.0 : m.vT = 0.0 : m.vMax = 0.0 : m.blankBy = {} : m.flk = [] : m.flkN = 0 : m.blankN = 0 : m.flkT = 0.0
   m.poseStats = {swim: {n: 0, t: 0.0}, slowing: {n: 0, t: 0.0}, still: {n: 0, t: 0.0}, turn: {n: 0, t: 0.0}}
   ' fish sheets (each at most screen size: bigger textures may be scaled down on some devices)
   m.fm = m.meta.fish
@@ -215,7 +215,7 @@ function newFish(i as integer) as object
   an = m.meta.anchors[Int(Rnd(0) * m.meta.anchors.Count())]
   f = {i: i, X: an[0] + rr(-1, 1), Y: an[1] + rr(-1, 1), Z: an[2] + rr(0.2, 0.9), h: rr(0, m.TAU), v: 0.0, vz: 0.0, ph: rr(0, m.TAU)}
   f.tX = f.X : f.tY = f.Y : f.tZ = f.Z : f.timer = 0.0 : f.hover = 0.0 : f.tint = -1 : f.slot = -1 : f.legK = 1.0
-  f.tT = -1.0 : f.h0 = f.h : f.tE = 0.0 : f.tDur = 0.3 : f.boost = 1.0 : f.phSet = true : f.turnWait = 0.0 : f.hPrev = f.h : f.hph = rr(0, m.TAU) : f.dom = -1 : f.dPrev = -1 : f.dRun = 0 : f.mode = "swim" : f.mt = 1.0 : f.hs = 0 : f.he = 0
+  f.tT = -1.0 : f.h0 = f.h : f.tE = 0.0 : f.tDur = 0.3 : f.boost = 1.0 : f.phSet = true : f.turnWait = 0.0 : f.hPrev = f.h : f.hph = rr(0, m.TAU) : f.near = 99.0 : f.sepT = 0.0 : f.lastPause = false : f.prog = 0.0 : f.progT = 0.0 : f.stX = f.X : f.stY = f.Y : f.stZ = f.Z : f.stT = 0.0 : f.dom = -1 : f.dPrev = -1 : f.dRun = 0 : f.mode = "swim" : f.mt = 1.0 : f.hs = 0 : f.he = 0
   f.hd = Int(f.h / m.TAU * m.meta.fish.nH + 0.5) mod m.meta.fish.nH : f.hp = f.hd : f.ht = 1.0
   f.sx = 960.0 : f.sy = 540.0 : f.sk = 1.0 : f.dist = 20.0
   f.g = m.world.createChild("Group")
@@ -245,46 +245,79 @@ end function
 ' swimming at a slightly different speed, sometimes a slow meander or a quick dart, and fairly often a real pause,
 ' hovering in place for a few seconds with just the fins working.
 sub pickTarget(f as object)
+  ' a pause never follows a pause (back to back they added up to 12-18 s in one spot)
   r = Rnd(0)
-  if r < 0.3 and f.hover <= 0 then
-    f.hover = rr(2, 6) : f.tX = f.X : f.tY = f.Y : f.tZ = f.Z : f.timer = f.hover + 0.5
+  if r < 0.3 and f.hover <= 0 and not f.lastPause then
+    f.lastPause = true
+    f.hover = rr(2.5, 5) : f.tX = f.X : f.tY = f.Y : f.tZ = f.Z : f.timer = f.hover + 0.5
+    f.prog = 0.0 : f.progT = 0.0
     return
   end if
+  f.lastPause = false
   f.hover = 0.0
+  ' an unhurried pace: mostly a gentle cruise, often a slow meander (rowing with the pectoral fins, tail nearly
+  ' still, as clownfish potter about), now and then a brisker swim
   r = Rnd(0)
   if r < 0.55 then
-    f.legK = rr(0.75, 1.1)
-  else if r < 0.8 then
-    f.legK = rr(0.4, 0.65)
+    f.legK = rr(0.5, 0.68)
+  else if r < 0.85 then
+    f.legK = rr(0.3, 0.45)
   else
-    f.legK = rr(1.35, 1.8)
+    f.legK = rr(0.8, 1.0)
   end if
-  ans = m.meta.anchors
-  for tries = 1 to 16
+  found = false
+  ' a spot beside or above a bulb, on screen, not enlarged past ~1.5x, at least 2.5 away (a real trip, not a shuffle
+  ' on the spot) and clear of every other fish and where it's heading. Clearances of 2.6 left no free spot in ~40% of
+  ' picks (measured with the real anchors and camera), and a fish with nowhere to go sat still, sometimes for ~20 s:
+  ' now 1.8 (the swimming separation keeps them apart anyway), and if no spot is fully clear the fish takes the
+  ' clearest one it found, so it always has somewhere to go
+  ans = m.meta.anchors : bestS = -99.0 : bX = 0.0 : bY = 0.0 : bZ = 0.0
+  for tries = 1 to 24
     an = ans[Int(Rnd(0) * ans.Count())]
     dxa = an[0] - f.X : dya = an[1] - f.Y
-    if dxa * dxa + dya * dya < 49 or tries > 10 then
+    if dxa * dxa + dya * dya < 49 or tries > 12 then
       a = rr(0, m.TAU) : rd = an[3] * rr(1.1, 2.2)
       tX = an[0] + Cos(a) * rd : tY = an[1] + Sin(a) * rd
       tZ = an[2] + rr(-0.1, 0.7) : if Rnd(0) < 0.2 then tZ = an[2] + rr(0.9, 1.6)
       pp = proj(tX, tY, tZ)
-      ok = pp.x > 170 and pp.x < 1750 and pp.y > 140 and pp.y < 960 and pp.k / m.fm.pxu * m.fishK < 1.5
-      if ok and m.fish <> invalid then
-        ' (index loops: a nested "for each" over m.fish, which onTick is already iterating, ends the outer loop too)
+      if pp.x > 170 and pp.x < 1750 and pp.y > 140 and pp.y < 960 and pp.k / m.fm.pxu * m.fishK < 1.5 then
+        ' clearance: the nearest other fish or other fish's destination (index loops: a nested "for each" over
+        ' m.fish, which onTick is already iterating, ends the outer loop too)
+        clr = 99.0
         for gi = 0 to m.fish.Count() - 1
           g = m.fish[gi]
           if g.i <> f.i then
-            if dist3(tX, tY, tZ, g.X, g.Y, g.Z) < 2.6 or dist3(tX, tY, tZ, g.tX, g.tY, g.tZ) < 2.6 then ok = false
+            dg = dist3(tX, tY, tZ, g.X, g.Y, g.Z) : if dg < clr then clr = dg
+            dg = dist3(tX, tY, tZ, g.tX, g.tY, g.tZ) : if dg < clr then clr = dg
+            ' a nearby fish (within 3.5) less than ~55 degrees off the way there: the path runs into it
+            gx = g.X - f.X : gy = g.Y - f.Y : gd = Sqr(gx * gx + gy * gy)
+            ux = tX - f.X : uy = tY - f.Y : ud = Sqr(ux * ux + uy * uy)
+            if gd < 3.5 and gd < ud and ud > 0.01 and gd > 0.01 then
+              if (gx * ux + gy * uy) / (gd * ud) > 0.57 and clr > 0.9 then clr = 0.9
+            end if
           end if
         end for
-      end if
-      if ok then
-        f.tX = tX : f.tY = tY : f.tZ = tZ
-        exit for
+        trip = dist3(tX, tY, tZ, f.X, f.Y, f.Z)
+        sc = clr : if trip < 2.5 then sc = sc - 2.5 + trip
+        if sc > bestS then bestS = sc : bX = tX : bY = tY : bZ = tZ
+        if clr >= 1.8 and trip >= 2.5 then
+          found = true
+          exit for
+        end if
       end if
     end if
   end for
-  f.timer = rr(5, 12)
+  if bestS > -98.0 then
+    f.tX = bX : f.tY = bY : f.tZ = bZ : found = true
+  end if
+  ' the trip gets as long as it needs at this pace (plus slack); with no free spot found (other fish in the way),
+  ' try again in a moment rather than sitting out a whole trip
+  if found then
+    f.timer = cl(dist3(f.X, f.Y, f.Z, f.tX, f.tY, f.tZ) / (0.6 * f.legK + 0.05) * 1.6 + 2, 4, 20)
+  else
+    f.timer = 0.7
+  end if
+  f.prog = dist3(f.X, f.Y, f.Z, f.tX, f.tY, f.tZ) : f.progT = 0.0
 end sub
 
 function dist3(ax as float, ay as float, az as float, bx as float, by as float, bz as float) as float
@@ -297,12 +330,25 @@ sub updFish(f as object, dt as float)
   dx = f.tX - f.X : dy = f.tY - f.Y : dz = f.tZ - f.Z
   d = Sqr(dx * dx + dy * dy)
   if f.hover <= 0 and (f.timer < 0 or (d < 0.6 and Abs(dz) < 0.4)) then pickTarget(f)
+  ' never stuck: a fish that hasn't got 0.3 closer to where it's going in 4 s (boxed in by another fish, circling a
+  ' spot it can't settle on) picks somewhere new, and swims off rather than pausing
+  if f.hover <= 0 then
+    dx = f.tX - f.X : dy = f.tY - f.Y : dz = f.tZ - f.Z : d = Sqr(dx * dx + dy * dy)
+    dcur = Sqr(dx * dx + dy * dy + dz * dz)
+    if dcur < f.prog - 0.3 then
+      f.prog = dcur : f.progT = 0.0
+    else
+      f.progT = f.progT + dt
+      if f.progT > 4 then f.lastPause = true : pickTarget(f)
+    end if
+  end if
   want = 0.0
   if f.hover <= 0 then want = cl(d / 1.5, 0, 1) * 1.05 * f.legK
   ' keeping apart: a fish closer than ~2 body widths to another eases away sideways, and one coming up behind another
   ' slows down rather than swimming into it
   ' (index loop: a nested "for each" over m.fish, which onTick is already iterating, would end the outer loop too:
   ' only the first fish was ever drawn)
+  f.near = 99.0 : blk = false
   for gi = 0 to m.fish.Count() - 1
     g = m.fish[gi]
     if g.i <> f.i then
@@ -311,10 +357,20 @@ sub updFish(f as object, dt as float)
         pk = (2.4 - dd) * 0.5 * dt / dd
         f.X = f.X + ex * pk : f.Y = f.Y + ey * pk : f.Z = f.Z + ez * pk * 0.5
         ' g ahead of f (along f's heading)?
-        if -(ex * Cos(f.h) - ey * Sin(f.h)) > 0 then want = want * 0.45
+        if -(ex * Cos(f.h) - ey * Sin(f.h)) > 0.5 * dd then blk = true      ' within ~60 degrees of straight ahead
+        if dd < f.near then f.near = dd
       end if
     end if
   end for
+  ' a fish in the way: ease off (once, however many are there: compounded, two fish ahead stopped it dead while the
+  ' separation pushed it back), and if it's still blocked after 1.5 s, go somewhere else (pickTarget avoids paths
+  ' through nearby fish)
+  if blk then
+    want = want * 0.6 : f.sepT = f.sepT + dt
+    if f.sepT > 1.5 and f.hover <= 0 then f.sepT = 0.0 : f.lastPause = true : pickTarget(f)
+  else
+    f.sepT = 0.0
+  end if
   ' turning, the way clownfish do it: hold a heading, then turn in one quick flick (eased in and out) when the target
   ' is more than ~12 degrees off. A slow, steady swivel showed each rendered view for several frames (robotic); a
   ' flick passes a new view nearly every frame. Hovering fish turn too, at a gentler pace.
@@ -333,9 +389,9 @@ sub updFish(f as object, dt as float)
     else if p < 0.42 then
       spdK = 0.3
     else if p < 0.56 then
-      spdK = 0.3 + 1.4 * (p - 0.42) / 0.14
+      spdK = 0.3 + 1.1 * (p - 0.42) / 0.14
     else if p < 0.85 then
-      spdK = 1.7 - 0.7 * (p - 0.56) / 0.29
+      spdK = 1.4 - 0.4 * (p - 0.56) / 0.29
     end if
     if p > 0.5 then f.boost = 1.6
     ' the swim cycle resumes (after the exit poses) with the tail on the outside, matching the last S pose
@@ -384,27 +440,37 @@ sub updFish(f as object, dt as float)
   ' forward along the heading (nearly level: the climb is at most a gentle angle of the forward speed)
   f.X = f.X + Cos(f.h) * f.v * dt
   f.Y = f.Y - Sin(f.h) * f.v * dt
-  wantVz = cl(dz * 0.8, -0.22 * f.v - 0.05, 0.22 * f.v + 0.05)
+  wantVz = cl(dz * 0.8, -0.22 * f.v - 0.18, 0.22 * f.v + 0.18)
   f.vz = f.vz + (wantVz - f.vz) * cl(dt * 2, 0, 1)
   f.Z = f.Z + f.vz * dt
   if f.hover > 0 then f.Z = f.Z + Sin(m.T * 2.3 + f.i) * 0.06 * dt
-  ef = cl(f.v / 0.9, 0, 1)
-  ' the swimming tail beat never drops below ~1.9 beats a second (16 frames: 30+ poses a second); a fish slowing
-  ' down hands over to the hover cycle (small, quick movements) instead of beating its full tail in slow motion,
-  ' which showed only 12-20 poses a second
-  f.ph = f.ph + m.TAU * m.fm.beat * (1.1 + 0.6 * ef) * f.boost * dt
-  ' the hover cycle (small, quick tail movements and fin sculling) runs at its own steady beat
-  f.hph = f.hph + m.TAU * m.fm.hoverBeat * dt
+  ' the swimming tail beat (only used above ~0.5: a cruise) never drops below ~1.9 beats a second (16 frames: 30+
+  ' poses a second), rising gently with speed; slower than that a fish rows with its pectoral fins (the hover cycle)
+  ef = cl((f.v - 0.5) / 0.5, 0, 1)
+  f.ph = f.ph + m.TAU * m.fm.beat * (1.12 + 0.3 * ef) * f.boost * dt
+  ' the pectoral rowing / hover cycle follows the pace: about one slow stroke a second holding still, ~2 at a slow
+  ' cruise. Its frames are blended continuously (its movements are small: no doubled fins), so it's smooth at any pace
+  f.hph = f.hph + m.TAU * (0.9 + 1.2 * cl(f.v / 0.5, 0, 1)) * dt
   if f.hph >= m.TAU then f.hph = f.hph - m.TAU
   ' swimming <-> hovering is one quick (0.15 s) switch, not a blend by speed: the two cycles run at different rates,
   ' so blending them showed the tail in two places at once. At the switch the incoming cycle starts at the outgoing
   ' one's phase (same tail position), and the two stay locked together until the switch is done. Different speeds to
   ' switch down and up, so a fish at an in-between speed doesn't flicker between them.
-  if f.mode = "swim" and f.tT < 0 and f.v < 0.3 then
+  if f.mode = "swim" and f.tT < 0 and f.v < 0.42 then
     f.mode = "hover" : f.mt = 0.0 : f.hph = f.ph
-  else if f.mode = "hover" and (f.v > 0.42 or f.tT >= 0) then
+  else if f.mode = "hover" and (f.v > 0.52 or f.tT >= 0) then
     f.mode = "swim" : f.mt = 0.0 : f.ph = f.hph
   end if
+  ' (debug panel) the longest any fish has stayed within ~half a body length of one spot, and the average speed
+  if dist3(f.X, f.Y, f.Z, f.stX, f.stY, f.stZ) > 0.8 then
+    f.stX = f.X : f.stY = f.Y : f.stZ = f.Z : f.stT = 0.0
+  else
+    f.stT = f.stT + dt : if f.stT > m.stayMax then m.stayMax = f.stT
+    if f.stT > 8 and f.stT - dt <= 8 or (f.stT > 8 and Int(f.stT) <> Int(f.stT - dt) and f.stT >= m.stayMax) then
+      m.stuck = "fish" + Str(f.i).Trim() + " " + Str(Int(f.stT)).Trim() + "s: pause " + Str(Int(f.hover * 10) / 10).Trim() + " d " + Str(Int(d * 100) / 100).Trim() + " dz " + Str(Int(dz * 100) / 100).Trim() + " v " + Str(Int(f.v * 100) / 100).Trim() + " want " + Str(Int(want * 100) / 100).Trim() + " legK " + Str(Int(f.legK * 100) / 100).Trim() + " turn " + Str(Int(f.tT * 100) / 100).Trim() + " timer " + Str(Int(f.timer * 10) / 10).Trim() + " progT " + Str(Int(f.progT * 10) / 10).Trim() + " " + f.mode + " near " + Str(Int(f.near * 100) / 100).Trim() + " blocked " + Str(Int(f.sepT * 10) / 10).Trim()
+    end if
+  end if
+  m.vSum = m.vSum + f.v * dt : m.vT = m.vT + dt : if f.v > m.vMax then m.vMax = f.v
   if f.mt < 1 then
     f.mt = cl(f.mt + dt / 0.15, 0, 1)
     if f.mode = "hover" then f.ph = f.hph else f.hph = f.ph
@@ -537,7 +603,7 @@ sub drawFish(f as object)
   ' a fish that is (nearly) still shows the hover cycle instead of the swim cycle, blended by speed
   hvW = f.mt : if f.mode = "swim" then hvW = 1 - f.mt
   nHF = m.fm.nHF : hbase = nH * nF + 6 * m.fm.nT
-  gf = f.hph / m.TAU * nHF : g0 = Int(gf + 0.5) mod nHF : gb = 0.0 : g1 = g0
+  gf = f.hph / m.TAU * nHF : g0 = Int(gf) : gb = gf - g0 : g0 = g0 mod nHF : g1 = (g0 + 1) mod nHF
   hk = m.fm.hk
   t = f.ht : sw = cl(1 - wPc - wPm - wPs, 0, 1) : tkk = m.fm.tk : swS = sw * (1 - hvW) : swH = sw * hvW
   cells = [f.hd * nF + f0, f.hd * nF + f1, f.hp * nF + f0, f.hp * nF + f1, tc[0], tc[1], tc[2], tc[3], tc[4], tc[5], hbase + f.hd * nHF + g0, hbase + f.hd * nHF + g1, hbase + f.hp * nHF + g0, hbase + f.hp * nHF + g1]
@@ -580,6 +646,7 @@ sub drawFish(f as object)
   end for
   ' measurement: how many distinct poses a second the fish shows, per state (printed with the stats)
   dom = cells[order[0]]
+  if hvW > 0.5 and f.tT < 0 then dom = dom * 8 + Int(gb * 8)
   stt = "swim"
   if f.tT >= 0 then
     stt = "turn"
@@ -747,12 +814,14 @@ sub printStats()
       for each hd in m.holders
         fl = fl + " " + hd.loadStatus.Left(4)
       end for
+      fl = fl + Chr(10) + "longest in one spot " + Str(Int(m.stayMax * 10) / 10).Trim() + " s, speed avg " + Str(Int(m.vSum / (m.vT + 0.001) * 100) / 100).Trim() + " max " + Str(Int(m.vMax * 100) / 100).Trim()
+      fl = fl + Chr(10) + m.stuck
       fl = fl + Chr(10) + "not loaded by sheet:"
       for each kk in m.blankBy
         fl = fl + "  " + kk + " x" + Str(m.blankBy[kk]).Trim()
       end for
       m.panel.visible = true : m.label.text = "STATS " + msg + Chr(10) + pm.Replace("clown: ", "") + Chr(10) + fl + Chr(10) + m.flk.Join(Chr(10))
-      m.panel.height = 30 + 36 * (3 + m.flk.Count())
+      m.panel.height = 30 + 36 * (6 + m.flk.Count())
     end if
   end if
   ' where the fish are (debug console): screen position, distance from the camera, drawing slot / tentacles, state
