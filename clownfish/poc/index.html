@@ -1,0 +1,219 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Clownfish in an anemone</title>
+<style>
+html,body{margin:0;height:100%;background:#000;overflow:hidden;cursor:none}
+canvas{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%)}
+#hud{position:fixed;left:10px;top:10px;color:#cfe;font:12px/1.4 monospace;background:rgba(0,0,0,.55);padding:6px 8px;border-radius:4px;display:none;white-space:pre;z-index:2}
+#err{position:fixed;left:0;right:0;bottom:0;color:#f88;background:#200;font:13px monospace;white-space:pre-wrap;z-index:3}
+</style></head>
+<body>
+<canvas id="c" width="1920" height="1080"></canvas>
+<div id="hud"></div><div id="err"></div>
+<script>
+window.onerror=(m,s,l,c)=>{document.getElementById('err').textContent+=`ERROR: ${m} @${l}:${c}\n`;};
+'use strict';
+// ============================================================ Clownfish in an anemone
+// A close-up of a bubble-tip anemone (Entacmaea quadricolor) seen from the side and a little above: a bed of swollen
+// green tentacles in depth layers, swaying with the surge, and three or four clownfish weaving through it, passing in
+// front of some tentacles and behind others. Colours after the classic clownfish-in-anemone photograph: deep green
+// shadows between the bulbs, bright yellow-green translucent rims, a dark spot at each tip.
+// Layers: 0-1 far (baked once into a blurred, darkened backdrop), 2-5 live and swaying, 6 a sparse out-of-focus front
+// layer. A fish has a depth z (2..6): it's drawn between the layers either side of z, smaller and darker the deeper it is.
+const W=1920,H=1080,TAU=Math.PI*2;
+const qs=new URLSearchParams(location.search);
+// camera: 0 = looking down onto the tentacle tips (like the classic photo), 1 = level with them, looking into the anemone
+const VIEW=+(qs.get('view')??.45);
+let SEED=qs.has('seed')?+qs.get('seed'):Math.floor(Math.random()*1e9);
+function mulberry32(a){return function(){a|=0;a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296}}
+let rng=mulberry32(SEED);
+const rr=(a,b)=>a+(b-a)*rng(),ri=(a,b)=>Math.floor(rr(a,b+1)),pick=a=>a[Math.floor(rng()*a.length)];
+const clamp=(v,a,b)=>v<a?a:v>b?b:v,lerp=(a,b,t)=>a+(b-a)*t,sm=x=>x<=0?0:x>=1?1:x*x*(3-2*x);
+const mk=(w,h)=>{const c=document.createElement('canvas');c.width=Math.max(1,Math.ceil(w));c.height=Math.max(1,Math.ceil(h));return c;};
+const cv=document.getElementById('c'),ctx=cv.getContext('2d');
+function fit(){const s=Math.min(innerWidth/W,innerHeight/H);cv.style.width=W*s+'px';cv.style.height=H*s+'px';}
+addEventListener('resize',fit);fit();
+
+// ============================================================ tentacles
+// One tentacle sprite, pointing up, base at the bottom centre of the canvas. r = bulb radius, t = how side-on it is
+// (0: pointing at the camera, a round bulb; 1: seen from the side, an elongated bulb on a visible stalk), g = colour
+// variation (-1 bluer/darker .. 1 yellower/brighter). The pivot for sway is the base.
+function hsl(h,s,l,a=1){return`hsla(${h},${s}%,${l}%,${a})`;}
+function makeTentacle(r,t,g,blur){
+  // shapes: the bulb is a slightly egg-shaped balloon (a = half-length along the tentacle), on a narrower stalk that runs
+  // down into the shadow of the bed. A soft dark halo baked around it darkens whatever is behind (the deep gaps between
+  // the bulbs in the photographs), so overlapping layers read as depth rather than as flat cut-outs.
+  const a=r*(1+.12*t),stalk=r*(.2+1.5*t),sw=r*.42,pad=Math.ceil(r*.7+blur*2);
+  const tail=a*(1+.55*t),neck=lerp(r*.92,sw*.82,t),w=Math.ceil(2*r+pad*2),h=Math.ceil(stalk+a+tail+pad*2+r*.3),c=mk(w,h),x=c.getContext('2d'),cx=w/2,by=h-pad*.4,bcy=by-stalk-tail*.9;
+  const hue=92+g*13,sat=58+g*10,lig=33+g*6;
+  if(blur)x.filter=`blur(${blur}px)`;
+  // contact shadow / occlusion halo
+  {const H2=mk(w,h),hx=H2.getContext('2d');hx.filter=`blur(${Math.round(r*.18)}px)`;hx.fillStyle='rgba(1,12,4,.75)';hx.beginPath();hx.ellipse(cx+r*.06,bcy+r*.12+tail*.15,r*1.08,(a+tail)/2*1.08,0,0,TAU);hx.fill();
+   x.drawImage(H2,0,0);}
+  // stalk (its own canvas: a layer draws all its stalks first, then all its bulbs, so a long stalk never crosses a
+  // bulb of the same layer that should be in front of it)
+  const sc=mk(w,h),sx=sc.getContext('2d');sx.filter=`blur(${(blur+r*.03).toFixed(1)}px)`;
+  {const gr=sx.createLinearGradient(cx-sw,0,cx+sw,0);gr.addColorStop(0,hsl(hue,sat,lig-16));gr.addColorStop(.38,hsl(hue,sat+4,lig+6));gr.addColorStop(.62,hsl(hue+4,sat+4,lig+10));gr.addColorStop(1,hsl(hue,sat,lig-14));
+   sx.fillStyle=gr;sx.beginPath();sx.moveTo(cx-sw*1.0,by);sx.bezierCurveTo(cx-sw*.95,by-stalk*.5,cx-sw*.85,bcy+a*.3,cx-sw*.8,bcy);sx.lineTo(cx+sw*.8,bcy);
+   sx.bezierCurveTo(cx+sw*.85,bcy+a*.3,cx+sw*.95,by-stalk*.5,cx+sw*1.0,by);sx.closePath();sx.fill();
+   sx.save();sx.clip();sx.globalAlpha=.14;sx.strokeStyle=hsl(hue,sat,lig+30);sx.lineWidth=Math.max(.6,r*.016);
+   for(let i=-6;i<=6;i++){sx.beginPath();sx.moveTo(cx+i/6*sw*.95,by);sx.lineTo(cx+i/6*sw*.78,bcy);sx.stroke();}sx.globalAlpha=1;
+   sx.globalCompositeOperation='source-atop';const dg=sx.createLinearGradient(0,bcy,0,by);dg.addColorStop(0,'rgba(2,16,5,.05)');dg.addColorStop(1,'rgba(2,16,5,.5)');sx.fillStyle=dg;sx.fillRect(0,bcy,w,by-bcy);sx.restore();
+   sx.save();sx.globalCompositeOperation='destination-out';const fo=sx.createLinearGradient(0,bcy+(by-bcy)*.75,0,by);fo.addColorStop(0,'rgba(0,0,0,0)');fo.addColorStop(1,'rgba(0,0,0,1)');
+   sx.fillStyle=fo;sx.fillRect(cx-sw*1.3,bcy+(by-bcy)*.75,sw*2.6,by-bcy);sx.restore();}
+  // bulb
+  const tpx=cx+r*.02,tpy=bcy-a*(.18+.6*t),E=()=>{x.beginPath();x.ellipse(cx,bcy,r,a,0,Math.PI,TAU);x.ellipse(cx,bcy,r,tail,0,0,Math.PI);x.closePath();};
+  // body colour: mid green toward the tip, glowing yellow-green toward the thin rim (light through the translucent skin)
+  // (concentric gradients only: Chrome draws an off-centre radial gradient with a visible seam running from its focus)
+  {const R2=Math.max(bcy+tail-tpy,r*1.15),gr=x.createRadialGradient(tpx,tpy,0,tpx,tpy,R2);
+   gr.addColorStop(0,hsl(hue+4,sat,lig-2));gr.addColorStop(.5,hsl(hue+2,sat+6,lig+6));gr.addColorStop(1,hsl(hue-6,sat+14,lig+16));
+   x.fillStyle=gr;E();x.fill();}
+  // the glowing rim: light coming through the thin edge of the bulb, as a soft inner glow along its outline
+  {const BF=blur?`blur(${blur}px)`:'none';x.save();E();x.clip();x.filter=`blur(${(r*.12+blur).toFixed(1)}px)`;x.lineWidth=r*.42;
+   x.strokeStyle=hsl(hue-14,sat+26,lig+36,1);E();x.stroke();x.lineWidth=r*.12;x.strokeStyle=hsl(hue-16,sat+28,lig+46,.8);E();x.stroke();x.filter=BF;x.restore();}
+  x.save();E();x.clip();
+  // the bulb's ribs: fine lines from the tip out over the surface, curving with it
+  const N=Math.round(56+r*.6);
+  for(let i=0;i<N;i++){const an=i/N*TAU+rng()*.05,ex=cx+Math.cos(an)*r*1.02,ey=bcy+Math.sin(an)*(Math.sin(an)>0?tail:a)*1.02,mx=lerp(tpx,ex,.55),my=lerp(tpy,ey,.55)-Math.abs(Math.cos(an))*a*.06;
+    x.globalAlpha=i%2?.12:.1;x.strokeStyle=i%2?hsl(hue-8,sat+14,lig+36):hsl(hue+8,sat,lig-16);x.lineWidth=Math.max(.5,r*(i%2?.022:.016));
+    x.beginPath();x.moveTo(tpx,tpy);x.quadraticCurveTo(mx,my,ex,ey);x.stroke();}
+  x.globalAlpha=1;
+  // volume: sun from above-left, the lower right turning away into shadow (a sphere's terminator, soft)
+  {const gr=x.createRadialGradient(cx-r*.4,bcy-a*.45,0,cx-r*.4,bcy-a*.45,Math.max(r,a)*2.1);gr.addColorStop(0,'rgba(255,255,215,.2)');gr.addColorStop(.35,'rgba(255,255,215,0)');gr.addColorStop(.6,'rgba(0,25,6,0)');gr.addColorStop(1,'rgba(0,22,5,.55)');
+   x.fillStyle=gr;x.fillRect(cx-r*1.2,bcy-a*1.2,r*2.4,a*1.2+tail*1.2);
+   // a soft wet sheen
+   const s=x.createRadialGradient(cx-r*.38,bcy-a*.48,0,cx-r*.38,bcy-a*.48,r*.42);s.addColorStop(0,'rgba(245,255,215,.28)');s.addColorStop(1,'rgba(245,255,215,0)');x.fillStyle=s;x.fillRect(cx-r,bcy-a,r*2,a*2);}
+  // where it narrows into the stalk the bulb is in its own shadow
+  {const gr=x.createLinearGradient(0,bcy+tail*.3,0,bcy+tail);gr.addColorStop(0,'rgba(1,16,4,0)');gr.addColorStop(1,'rgba(1,16,4,.55)');x.fillStyle=gr;x.fillRect(cx-r,bcy,r*2,tail);}
+  x.restore();
+  // tip: a small dark pore with a pale ring
+  {const sr=r*(.055+.02*(1-t)),sy=sr*(1-.4*t);x.fillStyle='rgba(205,240,160,.22)';x.beginPath();x.ellipse(tpx,tpy,sr*2,sy*2,0,0,TAU);x.fill();
+   x.fillStyle='rgba(60,32,52,.8)';x.beginPath();x.ellipse(tpx,tpy,sr,sy,0,0,TAU);x.fill();}
+  // fade the sprite out toward its edges: a rotated sprite whose border isn't fully transparent shows its straight
+  // edge as a faint line over whatever is behind it
+  featherEdges(c,Math.max(4,pad*.45));featherEdges(sc,Math.max(4,pad*.45));
+  return{c,sc,w,h,px:w/2,py:by};}
+function featherEdges(c,m){const x=c.getContext('2d'),w=c.width,h=c.height;x.save();x.filter='none';x.globalCompositeOperation='destination-out';
+  for(const[x0,y0,x1,y1,rx,ry,rw,rh]of[[0,0,m,0,0,0,m,h],[w,0,w-m,0,w-m,0,m,h],[0,0,0,m,0,0,w,m],[0,h,0,h-m,0,h-m,w,m]]){
+    const g=x.createLinearGradient(x0,y0,x1,y1);g.addColorStop(0,'rgba(0,0,0,1)');g.addColorStop(1,'rgba(0,0,0,0)');x.fillStyle=g;x.fillRect(rx,ry,rw,rh);}
+  x.restore();}
+
+// layer settings, far -> near: bulb radius, packing, darkening toward the shadowed depths, blur (out of focus)
+const LAYERS=[
+  {r:[24,32],gap:1.1,dark:.72,blur:2,live:false},
+  {r:[32,42],gap:1.15,dark:.58,blur:1.4,live:false},
+  {r:[42,54],gap:1.25,dark:.38,blur:.6,live:true},
+  {r:[54,66],gap:1.35,dark:.22,blur:0,live:true},
+  {r:[66,80],gap:1.5,dark:.1,blur:0,live:true,cover:.85},
+  {r:[82,98],gap:1.75,dark:0,blur:0,live:true,cover:.6},
+  {r:[120,150],gap:3.4,dark:0,blur:5,live:true,cover:.25},
+];
+let layers=[],BACK=null,FISH=[],T=0,IMG=null,IMGD=null;
+function buildLayers(){layers=[];
+  LAYERS.forEach((L,li)=>{const vars=[];for(let i=0;i<14;i++){const r=rr(L.r[0],L.r[1]);vars.push(makeTentacle(r,clamp(lerp(.1,.62,VIEW)+rr(-.12,.22)*(.5+VIEW),.05,.98),rr(-1,1),L.blur));}
+    // darken each variant toward the deep green between the tentacles
+    if(L.dark>0)for(const v of vars)for(const cc of[v.c,v.sc]){const x=cc.getContext('2d');x.globalCompositeOperation='source-atop';x.fillStyle=`rgba(4,24,10,${L.dark})`;x.fillRect(0,0,v.w,v.h);x.globalCompositeOperation='source-over';}
+    const items=[],R=(L.r[0]+L.r[1])/2,dx=R*2*L.gap*.78,dy=R*2*L.gap*(.62+.3*VIEW);
+    for(let row=0,y=-R;y<H+R*3;row++,y+=dy)for(let x=-R+(row%2)*dx/2;x<W+R*2;x+=dx){
+      if(L.cover&&rng()>L.cover)continue;
+      const v=pick(vars);items.push({v,x:x+rr(-.3,.3)*dx,y:y+rr(-.3,.3)*dy+v.h*.4,a0:rr(-.5,.5)*(1-.55*VIEW),ph:rr(0,TAU),amp:rr(.04,.08),bend:0});}
+    items.sort((p,q)=>p.y-q.y);layers.push({L,items,vars});});
+  // the far layers never visibly move at this distance: bake them into the backdrop once
+  BACK=mk(W,H);const b=BACK.getContext('2d');b.fillStyle='#04160a';b.fillRect(0,0,W,H);
+  for(const l of layers)if(!l.L.live){for(const it of l.items)drawTentacle(b,it,0,true);for(const it of l.items)drawTentacle(b,it,0,false);}}
+function drawTentacle(c,it,sway,stalk){const v=it.v,an=it.a0+sway+it.bend,ca=Math.cos(an),sa=Math.sin(an);c.setTransform(ca,sa,-sa,ca,it.x,it.y);c.drawImage(stalk?v.sc:v.c,-v.px,-v.py);c.setTransform(1,0,0,1,0,0);}
+
+// ============================================================ clownfish
+// Sliced 2.5D swim (as in the reef screensaver): the side photo is cut into thin vertical slices along the body, each
+// yawed by a travelling wave that grows toward the tail, so the tail beats and the body flexes. Turns narrow the whole
+// fish smoothly (|cos| of the heading, never under 20%), swapping facing at the narrowest point, shaded as a rounded body.
+const SCR={};function scr(k,w,h){let c=SCR[k];if(!c)c=SCR[k]=document.createElement('canvas');c.width=Math.max(1,Math.ceil(w));c.height=Math.max(1,Math.ceil(h));return c;}
+function drawFishSide(x,f,cx,cy,L){const im=IMG,iw=im.width,ih=im.height,k=L/iw,N=40,ds=L/N,amp=f.amp;
+  // spine from the nose (u=0) to the tail (u=1): stiff front, flexing rear
+  let X=L/2;const sl=[];
+  for(let i=0;i<N;i++){const u=(i+.5)/N,e=u<.4?0:Math.pow((u-.4)/.6,1.5),an=amp*e*Math.sin(f.ph-u*4.4),ca=Math.cos(an);
+    const xm=X-ca*ds/2;X-=ca*ds;sl.push({i,xm,w:Math.abs(ca)*ds,ca,an});}
+  for(const s of sl){const sx=iw-(s.i+1)*iw/N;x.drawImage(im,sx,0,iw/N+.6,ih,cx+s.xm-s.w/2,cy-ih*k/2,s.w+1.1,ih*k);
+    // slices turned away from us darken a little (the flank curving out of the light)
+    const d=(1-s.ca)*1.8+Math.max(0,-Math.sin(s.an))*.15;if(d>.02){x.globalAlpha=Math.min(.35,d);x.drawImage(IMGD,sx,0,iw/N+.6,ih,cx+s.xm-s.w/2,cy-ih*k/2,s.w+1.1,ih*k);x.globalAlpha=1;}}}
+function drawFish(c,f){const L=f.L*f.zs,iw=IMG.width,ih=IMG.height,BW=Math.ceil(L*1.25),BH=Math.ceil(ih*L/iw*1.3),S=scr('fish',BW,BH),x=S.getContext('2d');
+  // the side view, facing right, into a scratch canvas
+  const side=scr('side',BW,BH),sx=side.getContext('2d');sx.save();drawFishSide(sx,f,BW/2,BH/2,L);sx.restore();
+  // facing: dir (1 right, -1 left); while turning, the heading swings round and the body narrows
+  let cs=f.dir;if(f.turnT>=0){cs=f.dir*Math.cos(Math.PI*sm(f.turnT));}
+  const wdt=Math.max(.2,Math.abs(cs)),face=cs>=0?1:-1;
+  x.save();x.translate(BW/2,0);x.scale(face*wdt,1);x.drawImage(side,-BW/2,0);x.restore();
+  // rounded shading while narrow; the deeper the fish, the more it takes on the green shadow of the anemone
+  const edge=1-wdt;x.globalCompositeOperation='source-atop';
+  if(edge>.05){const g=x.createLinearGradient(BW/2-L*wdt/2,0,BW/2+L*wdt/2,0);g.addColorStop(0,`rgba(255,240,220,${.25*edge})`);g.addColorStop(.5,'rgba(0,0,0,0)');g.addColorStop(1,`rgba(10,20,5,${.4*edge})`);x.fillStyle=g;x.fillRect(0,0,BW,BH);}
+  const dk=clamp((6-f.z)/4,0,1)*.42;if(dk>.01){x.fillStyle=`rgba(4,28,10,${dk})`;x.fillRect(0,0,BW,BH);}
+  // light from above: the upper body brighter, the belly a touch darker
+  {const g=x.createLinearGradient(0,0,0,BH);g.addColorStop(0,'rgba(255,250,220,.1)');g.addColorStop(.5,'rgba(0,0,0,0)');g.addColorStop(1,'rgba(20,10,0,.18)');x.fillStyle=g;x.fillRect(0,0,BW,BH);}
+  x.globalCompositeOperation='source-over';
+  c.save();c.translate(f.x,f.y);c.rotate(f.pitch*face*Math.min(1,wdt*1.5));c.drawImage(S,-BW/2,-BH/2);c.restore();}
+
+class Fish{
+  constructor(i,n){this.i=i;this.L=rr(380,450)*(i==0?1.12:1);this.x=rr(W*.2,W*.8);this.y=rr(H*.25,H*.75);this.z=rr(4.3,5.8);this.zs=1;
+    this.dir=rng()<.5?1:-1;this.turnT=-1;this.turnCd=rr(1,3);this.vx=0;this.vy=0;this.vz=0;this.pitch=0;this.ph=rr(0,TAU);this.amp=.35;this.beat=rr(2.2,2.8);
+    this.timer=0;this.pick();}
+  pick(){// clownfish stay close to home: short trips around the anemone, often just hovering in place, now and then diving
+    // deep among the tentacles or coming right up to the front
+    const hx=W/2+Math.sin(T*.013+this.i*2)*W*.18,hy=H*.52;
+    this.tx=clamp(hx+rr(-1,1)*W*.42,W*.06,W*.94);this.ty=clamp(hy+rr(-1,1)*H*.36,H*.12,H*.88);
+    this.tz=rng()<.12?rr(3,3.8):rng()<.3?rr(5.8,6.6):rr(4.3,5.8);this.timer=rr(3,9);this.hover=rng()<.35?rr(1.5,4):0;}
+  update(dt){this.timer-=dt;
+    if(this.hover>0){this.hover-=dt;}
+    const dx=this.tx-this.x,dy=this.ty-this.y,d=Math.hypot(dx,dy);if(this.timer<0||d<30)this.pick();
+    const want=this.hover>0?0:clamp(d/180,0,1)*rr(.98,1.02)*130*(this.L/340);
+    // facing: turn toward the target when it's clearly behind us
+    if(this.turnT<0){this.turnCd-=dt;if(this.hover<=0&&Math.sign(dx)!==this.dir&&Math.abs(dx)>this.L*.4&&this.turnCd<=0){this.turnT=0;this.turnDur=rr(.7,1.1);}}
+    else{this.turnT+=dt/this.turnDur;if(this.turnT>=1){this.turnT=-1;this.dir=-this.dir;this.turnCd=rr(.8,2);}}
+    const turning=this.turnT>=0,sp=turning?want*.35:want;
+    const ax=(this.dir*sp*Math.min(1,Math.abs(dx)/(this.L*.6)+.2)-this.vx),ay=(clamp(dy*.6,-70,70)-this.vy);
+    this.vx+=ax*Math.min(1,dt*1.6);this.vy+=ay*Math.min(1,dt*1.2);
+    // a little bob while hovering, as clownfish scull with their pectoral fins
+    if(this.hover>0){this.vy+=Math.sin(T*3.1+this.i)*12*dt;}
+    this.x+=this.vx*dt;this.y+=this.vy*dt;
+    this.vz+=((this.tz-this.z)*.35-this.vz)*Math.min(1,dt*.8);this.z+=this.vz*dt;
+    this.zs=.62+.38*(this.z-2)/4.4;
+    this.pitch+=(clamp(Math.atan2(this.vy,Math.abs(this.vx)+40)*.7,-.35,.35)-this.pitch)*Math.min(1,dt*3);
+    const effort=clamp(Math.hypot(this.vx,this.vy)/120,0,1);
+    this.amp+=((.22+.38*effort+(turning?.15:0))-this.amp)*Math.min(1,dt*3);
+    this.ph+=TAU*this.beat*(.55+.7*effort)*dt;}
+}
+
+// ============================================================ frame
+function surge(x,y){// the water rocks the whole bed back and forth, a wave travelling across it
+  return Math.sin(T*TAU/6.5-x*.0021-y*.0008)*.8+Math.sin(T*TAU/2.9+x*.004)*.2;}
+function update(dt){T+=dt;for(const f of FISH)f.update(dt);
+  // tentacles near a fish lean away from it (and spring back)
+  for(const l of layers){if(!l.L.live)continue;for(const it of l.items){let push=0;
+    for(const f of FISH){if(Math.abs(f.z-layerZ(l))>1.2)continue;const dx=it.x-f.x,dy=(it.y-it.v.py*.6)-f.y,r=f.L*f.zs*.75,d2=dx*dx+dy*dy;if(d2<r*r){const d=Math.sqrt(d2)||1;push+=(1-d/r)*Math.sign(dx)*.22;}}
+    it.bend+=(push-it.bend)*Math.min(1,dt*4);}}}
+const layerZ=l=>layers.indexOf(l);
+function render(){ctx.drawImage(BACK,0,0);
+  const fl=FISH.slice().sort((a,b)=>a.z-b.z);let fi=0;
+  layers.forEach((l,li)=>{
+    while(fi<fl.length&&fl[fi].z<li){drawFish(ctx,fl[fi]);fi++;}
+    if(!l.L.live||(qs.has('only')&&li!=+qs.get('only'))||(qs.has('skip')&&li==+qs.get('skip')))return;for(const it of l.items)it.sw=it.amp*surge(it.x,it.y)+.015*Math.sin(T*1.3+it.ph);
+    for(const it of l.items)drawTentacle(ctx,it,it.sw,true);for(const it of l.items)drawTentacle(ctx,it,it.sw,false);});
+  while(fi<fl.length){drawFish(ctx,fl[fi]);fi++;}
+  // soft light from above, deeper shadow toward the bottom and the corners
+  {const g=ctx.createLinearGradient(0,0,0,H);g.addColorStop(0,'rgba(220,255,200,.06)');g.addColorStop(.5,'rgba(0,0,0,0)');g.addColorStop(1,'rgba(0,18,6,.28)');ctx.fillStyle=g;ctx.fillRect(0,0,W,H);
+   const v=ctx.createRadialGradient(W/2,H*.45,H*.4,W/2,H/2,H*1.05);v.addColorStop(0,'rgba(0,10,4,0)');v.addColorStop(1,'rgba(0,10,4,.45)');ctx.fillStyle=v;ctx.fillRect(0,0,W,H);}}
+
+let last=0,fps=0,frames=0,fpsT=0,showHud=false;
+function frame(t){const dt=Math.min(.05,(t-(last||t))/1000);last=t;update(dt);render();
+  frames++;fpsT+=dt;if(fpsT>1){fps=frames;frames=0;fpsT=0;if(showHud){const h=document.getElementById('hud');h.style.display='block';h.textContent=`fps ${fps}  seed ${SEED}  fish ${FISH.length}`;}}
+  requestAnimationFrame(frame);}
+addEventListener('keydown',e=>{if(e.key=='d'||e.key=='D'){showHud=!showHud;document.getElementById('hud').style.display=showHud?'block':'none';}
+  if(e.key=='n'||e.key=='N'){SEED=Math.floor(Math.random()*1e9);rng=mulberry32(SEED);start();}});
+function start(){buildLayers();const n=qs.has('fish')?+qs.get('fish'):(rng()<.5?3:4);FISH=[...Array(n)].map((_,i)=>new Fish(i,n));}
+const img=new Image();img.onload=()=>{IMG=img;IMGD=mk(img.width,img.height);{const x=IMGD.getContext('2d');x.drawImage(img,0,0);x.globalCompositeOperation='source-in';x.fillStyle='#160600';x.fillRect(0,0,img.width,img.height);}start();
+  if(qs.has('sprites')){// debug: the tentacle variants of one layer on a plain backdrop (?sprites=4)
+    const l=layers[+qs.get('sprites')||4];ctx.fillStyle='#183';ctx.fillRect(0,0,W,H);let x=20,y=20,rh=0;
+    const ro=+(qs.get('rot')||0);for(const v of l.vars){if(x+v.w>W){x=20;y+=rh+10;rh=0;}ctx.save();ctx.translate(x+v.px,y+v.py);ctx.rotate(ro);ctx.drawImage(v.sc,-v.px,-v.py);ctx.drawImage(v.c,-v.px,-v.py);ctx.restore();x+=v.w+10;rh=Math.max(rh,v.h);}return;}
+  if(qs.has('t')){const n=+qs.get('t')*30;for(let i=0;i<n;i++)update(1/30);render();}
+  else{for(let i=0;i<30;i++)update(1/30);requestAnimationFrame(frame);}};
+img.src='assets/clown_a.png';
+</script>
+</body></html>

@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<component name="ClownScene" extends="Scene">
+  <interface>
+    <field id="close" type="boolean" value="false" />
+  </interface>
+  <script type="text/brightscript" uri="pkg:/components/ClownScene.brs" />
+  <children>
+    <Group id="world" />
+  </children>
+</component>

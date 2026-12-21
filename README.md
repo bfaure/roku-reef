@@ -29,6 +29,12 @@ The TV build uses the **clear** look shown above: open water, a crisp reef, and 
 
 ---
 
+**Also in this repo:** [`clownfish/`](clownfish/README.md), a second screensaver: a photoreal close-up of clownfish
+weaving through a bubble-tip anemone, rendered in Blender and animated live on the TV at 60 fps (on the `clownfish`
+branch).
+
+[![Clownfish running on a Roku TV: four clownfish among the green bulbs of a bubble-tip anemone](clownfish/docs/screenshots/tv-four-fish.jpg)](clownfish/README.md)
+
 ## Run the prototype (Mac / any desktop browser)
 
 **Quickest:** open `poc/index.html` in Chrome.
