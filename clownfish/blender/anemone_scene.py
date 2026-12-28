@@ -362,11 +362,17 @@ elif MODE in ('backdrop', 'cutouts'):
         scene.render.filepath = os.path.join(BAKE, 'backdrop.png'); bpy.ops.render.render(write_still=True)
         print('wrote backdrop')
     else:
-        # each surface tentacle alone (everything else invisible to the camera but still lighting and shadowing it),
-        # on transparent film, cropped to its own box: exactly how it looks in the full render
+        # each surface tentacle alone on transparent film, cropped to its own box: exactly how it looks in the full
+        # render. Everything that stays in the backdrop (the other tentacles, the disc) is a holdout: where it's in
+        # front, the cut-out is transparent. (Rendered without them, a cut-out included the parts hidden behind
+        # nearer backdrop tentacles, 7.5% of all cut-out pixels, and the TV drew those over the tentacles in front,
+        # ending in the straight edge of the crop box.) The other cut-outs are left out: they're drawn separately,
+        # nearer ones on top. Everything still lights and shadows it.
         scene.render.film_transparent = True; scene.render.image_settings.color_mode = 'RGBA'
-        for ob in col.objects: ob.visible_camera = False
-        disc.visible_camera = False
+        for ob in col.objects:
+            if ob.pass_index - 1 in sel: ob.visible_camera = False
+            else: ob.is_holdout = True
+        disc.is_holdout = True
         boxes = {}
         only = arg('--only', '')
         todo = sorted(sel) if not only else [int(v) for v in only.split(',')]
