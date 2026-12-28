@@ -2,6 +2,8 @@
 
 A photoreal, never-repeating coral reef screensaver. Real photo cut-outs of fish, corals and creatures are animated procedurally: the fish swim with lateral tail motion, school, graze and flee. In the browser the reef is generated fresh each time; on the TV the scenery comes from pre-rendered reef layouts, while the creatures still move and behave live. The goal is to run it as a screensaver on a Roku TV.
 
+**▶ Watch both screensavers live in your browser: [bfaure.github.io/roku-reef](https://bfaure.github.io/roku-reef/)** ([Roku Reef](https://bfaure.github.io/roku-reef/poc/) · [Clownfish](https://bfaure.github.io/roku-reef/clownfish/web/)). Nothing there is a video: the movement is generated as you watch. Click inside for full screen.
+
 **Status:** the browser prototype in `poc/` is the reference, and it carries every visual improvement made for the TV. The Roku app in `roku/` is a working port: it runs at about 30 updates per second on an entry-level Roku TV and can be set as the screensaver. See [Getting it onto a Roku TV](#getting-it-onto-a-roku-tv).
 
 ![Roku Reef running on a Roku TV: a blacktip reef shark and a sea turtle over the reef, with a treasure chest on the sand](docs/screenshots/roku-clear-shark-turtle.jpg)
@@ -30,14 +32,14 @@ The TV build uses the **clear** look shown above: open water, a crisp reef, and 
 ---
 
 **Also in this repo:** [`clownfish/`](clownfish/README.md), a second screensaver: a photoreal close-up of clownfish
-weaving through a bubble-tip anemone, rendered in Blender and animated live on the TV at 60 fps (on the `clownfish`
-branch).
+weaving through a bubble-tip anemone, rendered in Blender and animated live on the TV at 60 fps
+([watch it live](https://bfaure.github.io/roku-reef/clownfish/web/)).
 
 [![Clownfish running on a Roku TV: four clownfish among the green bulbs of a bubble-tip anemone](clownfish/docs/screenshots/tv-four-fish.jpg)](clownfish/README.md)
 
 ## Run the prototype (Mac / any desktop browser)
 
-**Quickest:** open `poc/index.html` in Chrome.
+**Quickest:** [watch it online](https://bfaure.github.io/roku-reef/poc/), or open `poc/index.html` in Chrome.
 
 ```bash
 open -a "Google Chrome" poc/index.html
@@ -67,6 +69,7 @@ The scene renders at 1920×1080 and scales to fit the window. Go full screen (�
 | **R** | drift (fade) to a newly generated reef |
 | **N** | instantly load a new reef (new random seed) |
 | **P** | pause |
+| **F** | full screen (or click) |
 | **D** | stats overlay (fps, seed, counts) |
 
 ### URL options

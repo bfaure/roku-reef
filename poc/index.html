@@ -1354,6 +1354,9 @@ let lostCtx=false;
 addEventListener('keydown',e=>{const k=e.key.toLowerCase();
   if(k=='s')spawnShark();if(k=='o'){const b=BANDS[2];if(!b.octos.length)b.octos.push(new Octopus(b));const o=b.octos[0];o.x=camLeft(b)+W*.5;o.state='emerge';o.t=0;}if(k=='r'&&REGEN.dir==0)REGEN.dir=1;if(k=='t')spawnTurtle();if(k=='m')spawnManta();if(k=='j')spawnJellies();if(k=='c')startChase();if(k=='p')paused=!paused;if(k=='d')showHud=!showHud;
   if(k=='n'){qs.set('seed',Math.floor(Math.random()*1e9));location.search=qs.toString();}});
+// full screen: click or F
+function toggleFull(){if(document.fullscreenElement)document.exitFullscreen();else document.documentElement.requestFullscreen?.();}
+cv.addEventListener('click',toggleFull);addEventListener('keydown',e=>{if(e.key.toLowerCase()=='f')toggleFull();});
 
 function loadImages(cb){const jobs=[...Object.keys(window.FISH_ASSETS||{}).map(k=>[IMG,k,'assets/fish/']),...Object.keys(window.CORAL_ASSETS||{}).map(k=>[CIMG,k,'assets/coral/'])];
   jobs.push([{set moray_a(v){EEL_IMG=v;}},'moray_a','assets/fish/']);for(const k of Object.keys(window.FX_ASSETS||{}))jobs.push([FXI,k,'assets/fx/']);for(const k of Object.keys(window.FRONT_ASSETS||{}))jobs.push([FRONT,k,'assets/front/']);for(const k of Object.keys(window.TEX_ASSETS||{}))jobs.push([TEXI,k,'assets/tex/']);

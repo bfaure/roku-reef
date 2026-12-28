@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Roku Reef: screensavers you can watch in your browser</title>
+<style>
+:root{color-scheme:dark}
+body{margin:0;background:#06141c;color:#dce8ec;font:16px/1.55 system-ui,-apple-system,"Segoe UI",sans-serif}
+main{max-width:1080px;margin:0 auto;padding:48px 24px 64px}
+h1{font-size:32px;margin:0 0 6px;font-weight:650;letter-spacing:-.01em}
+.lead{margin:0 0 36px;color:#a9bec6;max-width:720px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:28px}
+a.card{display:block;text-decoration:none;color:inherit;background:#0c2230;border:1px solid #17384a;border-radius:14px;overflow:hidden;transition:border-color .15s,transform .15s}
+a.card:hover,a.card:focus-visible{border-color:#4fb3d9;transform:translateY(-2px)}
+.card img{display:block;width:100%;aspect-ratio:16/9;object-fit:cover;background:#000}
+.card div{padding:16px 18px 20px}
+.card h2{margin:0 0 4px;font-size:20px;font-weight:620}
+.card p{margin:0;color:#a9bec6;font-size:15px}
+.go{display:inline-block;margin-top:12px;color:#7fd0ee;font-weight:600}
+footer{margin-top:40px;color:#7d949d;font-size:14px}
+footer a{color:#7fd0ee}
+</style></head>
+<body><main>
+<h1>Roku Reef</h1>
+<p class="lead">Two photoreal screensavers made for a Roku TV. Both run live in your browser: nothing is a video, the
+movement is generated as you watch, so it never repeats. Click inside either one to go full screen.</p>
+<div class="grid">
+  <a class="card" href="poc/">
+    <img src="docs/screenshots/roku-clear-shark-turtle.jpg" alt="A blacktip reef shark and a sea turtle over a coral reef">
+    <div><h2>Roku Reef</h2>
+      <p>A coral reef that's generated fresh every time: fish that school, graze and flee, plus sharks, turtles, rays,
+        an octopus and hidden treasure. Press D for stats, S, T or M to send a shark, turtle or manta past.</p>
+      <span class="go">Watch it live →</span></div>
+  </a>
+  <a class="card" href="clownfish/web/">
+    <img src="clownfish/docs/screenshots/tv-four-fish.jpg" alt="Four clownfish among the green bulbs of a bubble-tip anemone">
+    <div><h2>Clownfish</h2>
+      <p>A close-up of four clownfish weaving through a bubble-tip anemone, rendered in Blender and animated live,
+        passing in front of some tentacles and behind others.</p>
+      <span class="go">Watch it live →</span></div>
+  </a>
+</div>
+<footer>Best in a desktop browser (Chrome, Edge or Firefox). The first load downloads the images (Roku Reef about 65 MB,
+  Clownfish about 16 MB). Source and the Roku apps: <a href="https://github.com/bfaure/roku-reef">github.com/bfaure/roku-reef</a>.</footer>
+</main></body></html>
