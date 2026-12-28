@@ -12,6 +12,10 @@ moving smoothly at 60 fps on the TV.
 
 *Screenshots from the TV (TCL Roku TV, Roku OS 16).*
 
+**▶ [Watch it live in your browser](https://bfaure.github.io/roku-reef/clownfish/web/)**: `web/index.html` is a port of the
+TV app that draws the same images with the same movement code (click for full screen, D for the frame rate). Locally:
+`python3 -m http.server` in the repository root, then open http://127.0.0.1:8000/clownfish/web/.
+
 ## How it works
 
 **Live on the TV, pre-rendered in Blender.** The TV can't render 3D, so everything that needs real lighting is
@@ -51,7 +55,7 @@ Every fish sheet is kept loaded (a tiny copy of each sits under the backdrop), f
 window shows neighbouring views in its corners), and a sheet that isn't in use is parked rather than hidden (a hidden
 image takes a few frames to come back).
 
-The browser prototype in `poc/` was the first sketch of the layout (tentacles drawn in code); the Blender renders
+The browser sketch in `poc/` was the first draft of the layout (tentacles drawn in code); the Blender renders
 replaced its drawing. Renders in `blender/tests/` show the progress.
 
 ## Tools

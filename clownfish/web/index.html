@@ -1,0 +1,408 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Clownfish (browser version of the Roku screensaver)</title>
+<style>
+html,body{margin:0;height:100%;background:#020a05;overflow:hidden}
+canvas{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);display:block}
+body.idle{cursor:none}
+#info{position:fixed;left:16px;bottom:14px;color:#dfe9e2;font:14px/1.45 system-ui,-apple-system,sans-serif;background:rgba(0,0,0,.5);
+  padding:8px 12px;border-radius:8px;transition:opacity .6s;z-index:2}
+#info a{color:#9fe0b4}
+body.idle #info{opacity:0;pointer-events:none}
+#load{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;color:#8fb09a;font:15px system-ui,-apple-system,sans-serif;z-index:1}
+#hud{position:fixed;left:10px;top:10px;color:#cfe;font:12px/1.4 monospace;background:rgba(0,0,0,.55);padding:6px 8px;border-radius:4px;display:none;white-space:pre;z-index:3}
+</style></head>
+<body>
+<canvas id="c" width="1920" height="1080"></canvas>
+<div id="load">Loading the anemone and the fish (about 16 MB)…</div>
+<div id="info"><b>Clownfish</b>, running live in your browser. Click for full screen.
+  <a href="../../">All screensavers</a> · <a href="https://github.com/bfaure/roku-reef/tree/main/clownfish">Source</a></div>
+<div id="hud"></div>
+<script>
+'use strict';
+// ============================================================================================
+// Clownfish in the browser: a line-by-line port of the Roku app (clownfish/roku/components/ClownScene.brs), drawing
+// the same pre-rendered images (clownfish/roku/images, described by meta.json) with the same movement, so what you see
+// here is what the TV shows. SceneGraph Posters become canvas drawImage calls: the backdrop, then the tentacle cut-outs
+// back to front, each fish drawn between the right two tentacles for its depth (its "slot"). A fish is up to four
+// clipped windows onto its sheets, as on the TV. Keys: D shows the frame rate, F full screen.
+// ============================================================================================
+const IMG = '../roku/images/';
+const W = 1920, H = 1080, TAU = 6.2831853;
+const cv = document.getElementById('c'), ctx = cv.getContext('2d');
+const rr = (a, b) => a + (b - a) * Math.random();
+const cl = (v, a, b) => v < a ? a : v > b ? b : v;
+const Int = Math.floor;
+const mod = (a, n) => ((a % n) + n) % n;
+const dist3 = (ax, ay, az, bx, by, bz) => Math.sqrt((ax - bx) ** 2 + (ay - by) ** 2 + (az - bz) ** 2);
+
+function fit() {
+  const k = Math.min(innerWidth / W, innerHeight / H);
+  cv.style.width = W * k + 'px'; cv.style.height = H * k + 'px';
+}
+addEventListener('resize', fit); fit();
+
+function loadImg(name) {
+  return new Promise((res, rej) => { const im = new Image(); im.onload = () => res(im); im.onerror = () => rej(new Error('could not load ' + name)); im.src = IMG + name; });
+}
+
+let M, FM, CAM, bg, items = [], sheets = [], fish = [];
+let T = 0, dt = 1 / 60, dFar, dNear;
+const fishK = 0.52;
+// further fish are seen through more water: a little greener and dimmer (the TV's blendColor, a per-channel multiply)
+const TINTS = [[1, 1, 1], [0xE6 / 255, 0xEE / 255, 0xE8 / 255], [0xCC / 255, 0xDC / 255, 0xD2 / 255], [0xB4 / 255, 0xCA / 255, 0xBC / 255]];
+
+async function start() {
+  M = await (await fetch(IMG + 'meta.json')).json();
+  FM = M.fish; CAM = M.cam;
+  const names = [M.bg, ...FM.sheets.map(s => s.uri)];
+  for (const L of M.layers) for (const it of L.items) names.push(it.uri);
+  const ims = await Promise.all(names.map(loadImg));
+  const byName = {}; names.forEach((n, i) => byName[n] = ims[i]);
+  bg = byName[M.bg];
+  sheets = FM.sheets.map(s => byName[s.uri]);
+  for (const L of M.layers) for (const it of L.items)
+    items.push({ im: byName[it.uri], x: it.x, y: it.y, px: it.px, py: it.py, a0: it.a0, amp: it.amp, ph: it.ph, rot: it.a0, d: it.d,
+      x0: it.x - it.px, y0: it.y - it.py, x1: it.x - it.px + it.w, y1: it.y - it.py + it.h });
+  dFar = items[0].d; dNear = items[items.length - 1].d;
+  for (let i = 0; i < M.nFish; i++) fish.push(newFish(i));   // (pickTarget looks at the fish created so far)
+  document.getElementById('load').remove();
+  last = performance.now();
+  requestAnimationFrame(frame);
+}
+
+// how far through its rotation a turn is at point p (0..1): ramp up over rin, steady, ramp down over rout, done by rotEnd
+function turnRot(p) {
+  const tl = FM.turn, q = cl(p / tl.rotEnd, 0, 1), r1 = tl.rin, r2 = tl.rout, v = 1 / (1 - r1 / 2 - r2 / 2);
+  if (q < r1) return v * q * q / (2 * r1);
+  if (q < 1 - r2) return v * (q - r1 / 2);
+  return 1 - v * (1 - q) * (1 - q) / (2 * r2);
+}
+
+// world (Z up, Y away from the camera) -> screen, with the camera the anemone was rendered with
+function proj(X, Y, Z) {
+  const c = CAM.c, dx = X - c[0], dy = Y - c[1], dz = Z - c[2];
+  let zc = dx * CAM.f[0] + dy * CAM.f[1] + dz * CAM.f[2]; if (zc < 0.5) zc = 0.5;
+  const k = CAM.focal / zc;
+  return { x: 960 + k * (dx * CAM.r[0] + dy * CAM.r[1] + dz * CAM.r[2]), y: 540 - k * (dx * CAM.u[0] + dy * CAM.u[1] + dz * CAM.u[2]), k, d: Math.sqrt(dx * dx + dy * dy + dz * dz) };
+}
+
+function newFish(i) {
+  const an = M.anchors[Int(Math.random() * M.anchors.length)];
+  const f = { i, X: an[0] + rr(-1, 1), Y: an[1] + rr(-1, 1), Z: an[2] + rr(0.2, 0.9), h: rr(0, TAU), v: 0, vz: 0, ph: rr(0, TAU) };
+  Object.assign(f, { tX: f.X, tY: f.Y, tZ: f.Z, timer: 0, hover: 0, tint: 0, slot: -1, legK: 1, tT: -1, h0: f.h, tE: 0, tDur: 0.3, boost: 1,
+    phSet: true, turnWait: 0, hPrev: f.h, hph: rr(0, TAU), near: 99, sepT: 0, lastPause: false, prog: 0, progT: 0, mode: 'swim', mt: 1, hs: 0, he: 0 });
+  f.hd = Int(f.h / TAU * FM.nH + 0.5) % FM.nH; f.hp = f.hd; f.ht = 1;
+  f.sx = 960; f.sy = 540; f.sk = 1; f.dist = 20;
+  f.draw = [];   // this frame's windows: [cell, opacity, scaleX, scaleY]
+  pickTarget(f);
+  return f;
+}
+
+// next place to swim to: beside or just above a bulb, well inside the screen, clear of the other fish and where they're
+// heading. Each trip has its own pace; fairly often a pause instead (never two in a row)
+function pickTarget(f) {
+  if (Math.random() < 0.3 && f.hover <= 0 && !f.lastPause) {
+    f.lastPause = true;
+    f.hover = rr(2.5, 5); f.tX = f.X; f.tY = f.Y; f.tZ = f.Z; f.timer = f.hover + 0.5;
+    f.prog = 0; f.progT = 0;
+    return;
+  }
+  f.lastPause = false; f.hover = 0;
+  const r = Math.random();
+  f.legK = r < 0.55 ? rr(0.5, 0.68) : r < 0.85 ? rr(0.3, 0.45) : rr(0.8, 1.0);
+  let found = false, bestS = -99, bX = 0, bY = 0, bZ = 0;
+  const ans = M.anchors;
+  for (let tries = 1; tries <= 24; tries++) {
+    const an = ans[Int(Math.random() * ans.length)];
+    const dxa = an[0] - f.X, dya = an[1] - f.Y;
+    if (dxa * dxa + dya * dya < 49 || tries > 12) {
+      const a = rr(0, TAU), rd = an[3] * rr(1.1, 2.2);
+      const tX = an[0] + Math.cos(a) * rd, tY = an[1] + Math.sin(a) * rd;
+      let tZ = an[2] + rr(-0.1, 0.7); if (Math.random() < 0.2) tZ = an[2] + rr(0.9, 1.6);
+      const pp = proj(tX, tY, tZ);
+      if (pp.x > 170 && pp.x < 1750 && pp.y > 140 && pp.y < 960 && pp.k / FM.pxu * fishK < 1.5) {
+        let clr = 99;
+        for (const g of fish) {
+          if (g.i === f.i) continue;
+          clr = Math.min(clr, dist3(tX, tY, tZ, g.X, g.Y, g.Z), dist3(tX, tY, tZ, g.tX, g.tY, g.tZ));
+          // a nearby fish (within 3.5) less than ~55 degrees off the way there: the path runs into it
+          const gx = g.X - f.X, gy = g.Y - f.Y, gd = Math.hypot(gx, gy), ux = tX - f.X, uy = tY - f.Y, ud = Math.hypot(ux, uy);
+          if (gd < 3.5 && gd < ud && ud > 0.01 && gd > 0.01 && (gx * ux + gy * uy) / (gd * ud) > 0.57 && clr > 0.9) clr = 0.9;
+        }
+        const trip = dist3(tX, tY, tZ, f.X, f.Y, f.Z);
+        let sc = clr; if (trip < 2.5) sc = sc - 2.5 + trip;
+        if (sc > bestS) { bestS = sc; bX = tX; bY = tY; bZ = tZ; }
+        if (clr >= 1.8 && trip >= 2.5) { found = true; break; }
+      }
+    }
+  }
+  if (bestS > -98) { f.tX = bX; f.tY = bY; f.tZ = bZ; found = true; }
+  f.timer = found ? cl(dist3(f.X, f.Y, f.Z, f.tX, f.tY, f.tZ) / (0.6 * f.legK + 0.05) * 1.6 + 2, 4, 20) : 0.7;
+  f.prog = dist3(f.X, f.Y, f.Z, f.tX, f.tY, f.tZ); f.progT = 0;
+}
+
+function updFish(f, dt) {
+  f.timer -= dt;
+  if (f.hover > 0) f.hover -= dt;
+  let dx = f.tX - f.X, dy = f.tY - f.Y, dz = f.tZ - f.Z, d = Math.hypot(dx, dy);
+  if (f.hover <= 0 && (f.timer < 0 || (d < 0.6 && Math.abs(dz) < 0.4))) pickTarget(f);
+  // never stuck: no 0.3 closer in 4 s -> somewhere new
+  if (f.hover <= 0) {
+    dx = f.tX - f.X; dy = f.tY - f.Y; dz = f.tZ - f.Z; d = Math.hypot(dx, dy);
+    const dcur = Math.sqrt(dx * dx + dy * dy + dz * dz);
+    if (dcur < f.prog - 0.3) { f.prog = dcur; f.progT = 0; }
+    else { f.progT += dt; if (f.progT > 4) { f.lastPause = true; pickTarget(f); } }
+  }
+  let want = 0;
+  if (f.hover <= 0) want = cl(d / 1.5, 0, 1) * 1.05 * f.legK;
+  // keeping apart, and slowing behind a fish that's in the way
+  f.near = 99; let blk = false;
+  for (const g of fish) {
+    if (g.i === f.i) continue;
+    const ex = f.X - g.X, ey = f.Y - g.Y, ez = f.Z - g.Z, dd = Math.sqrt(ex * ex + ey * ey + ez * ez);
+    if (dd < 2.4 && dd > 0.01) {
+      const pk = (2.4 - dd) * 0.5 * dt / dd;
+      f.X += ex * pk; f.Y += ey * pk; f.Z += ez * pk * 0.5;
+      if (-(ex * Math.cos(f.h) - ey * Math.sin(f.h)) > 0.5 * dd) blk = true;
+      if (dd < f.near) f.near = dd;
+    }
+  }
+  if (blk) {
+    want *= 0.6; f.sepT += dt;
+    if (f.sepT > 1.5 && f.hover <= 0) { f.sepT = 0; f.lastPause = true; pickTarget(f); }
+  } else f.sepT = 0;
+  // flick turns: wind-up (C), swing, power stroke, recovery
+  let spdK = 1; f.boost = 1;
+  if (f.tT >= 0) {
+    f.tT += dt / f.tDur;
+    const p = cl(f.tT, 0, 1);
+    const pR = cl((p - 0.12 / f.tDur) / (1 - 0.12 / f.tDur), 0, 1);
+    f.h = f.h0 + f.tE * turnRot(pR);
+    if (p < 0.25) spdK = 1 - 0.7 * p / 0.25;
+    else if (p < 0.42) spdK = 0.3;
+    else if (p < 0.56) spdK = 0.3 + 1.1 * (p - 0.42) / 0.14;
+    else if (p < 0.85) spdK = 1.4 - 0.4 * (p - 0.56) / 0.29;
+    if (p > 0.5) f.boost = 1.6;
+    const tl = FM.turn, mS2 = (tl.sa + tl.sb) / 2 + 0.08 / f.tDur;
+    if (p > mS2 && !f.phSet) { f.phSet = true; f.ph = f.tE > 0 ? 6.17 : 3.03; }
+    if (f.tT >= 1) f.tT = -1;
+  } else if (d > 0.2) {
+    const th = Math.atan2(-dy, dx);
+    let e = th - f.h;
+    if (e > 3.14159) e -= TAU;
+    if (e < -3.14159) e += TAU;
+    // turns start on the tail beat, with the tail already on the inside of the turn
+    const phIn = e > 0 ? 3.03 : 6.17;
+    let dph = f.ph - phIn;
+    if (dph > 3.14159) dph -= TAU;
+    if (dph < -3.14159) dph += TAU;
+    if (Math.abs(e) > 0.21 && (f.hover <= 0 || Math.abs(e) > 1.2)) f.turnWait += dt; else f.turnWait = 0;
+    // a turn ends exactly on one of the swimming directions
+    const stp = TAU / FM.nH, hEnd = Int((f.h + e) / stp + 0.5) * stp;
+    let tE = hEnd - f.h;
+    if (tE > 3.14159) tE -= TAU;
+    if (tE < -3.14159) tE += TAU;
+    if (Math.abs(e) > 0.21 && Math.abs(tE) > 0.05 && (f.hover <= 0 || Math.abs(e) > 1.2) && (Math.abs(dph) < 0.5 || f.turnWait > 0.35)) {
+      f.h0 = f.h; f.tE = tE; f.tT = 0; f.phSet = false; f.turnWait = 0;
+      f.hs = mod(Int(f.h / stp + 0.5), FM.nH);
+      f.he = mod(Int(hEnd / stp + 0.5), FM.nH);
+      f.tDur = cl(0.55 + Math.abs(e) / 3.14159 * 0.6, 0.6, 1.15);
+      if (f.hover > 0) f.tDur *= 1.3;
+    }
+  }
+  if (f.h < 0) f.h += TAU;
+  if (f.h >= TAU) f.h -= TAU;
+  if (f.tT >= 0) { const wv = Math.max(want, 0.35); f.v += (wv * spdK - f.v) * cl(dt * 5, 0, 1); }
+  else f.v += (want - f.v) * cl(dt * 1.5, 0, 1);
+  f.X += Math.cos(f.h) * f.v * dt;
+  f.Y -= Math.sin(f.h) * f.v * dt;
+  const wantVz = cl(dz * 0.8, -0.22 * f.v - 0.18, 0.22 * f.v + 0.18);
+  f.vz += (wantVz - f.vz) * cl(dt * 2, 0, 1);
+  f.Z += f.vz * dt;
+  if (f.hover > 0) f.Z += Math.sin(T * 2.3 + f.i) * 0.06 * dt;
+  // tail beat rises gently with speed; the pectoral rowing / hover cycle follows the pace
+  const ef = cl((f.v - 0.5) / 0.5, 0, 1);
+  f.ph += TAU * FM.beat * (1.12 + 0.3 * ef) * f.boost * dt;
+  f.hph += TAU * (0.9 + 1.2 * cl(f.v / 0.5, 0, 1)) * dt;
+  if (f.hph >= TAU) f.hph -= TAU;
+  // swimming <-> hovering: one quick phase-locked switch, with hysteresis
+  if (f.mode === 'swim' && f.tT < 0 && f.v < 0.42) { f.mode = 'hover'; f.mt = 0; f.hph = f.ph; }
+  else if (f.mode === 'hover' && (f.v > 0.52 || f.tT >= 0)) { f.mode = 'swim'; f.mt = 0; f.ph = f.hph; }
+  if (f.mt < 1) {
+    f.mt = cl(f.mt + dt / 0.15, 0, 1);
+    if (f.mode === 'hover') f.ph = f.hph; else f.hph = f.ph;
+  }
+  if (f.ph >= TAU) f.ph -= TAU;
+}
+
+// drawing order: after every tentacle farther from the camera than the fish, moving past one tentacle at a time and
+// only when it isn't overlapping it on screen (no popping in front of / behind a tentacle)
+function placeFish(f) {
+  const n = items.length;
+  let lo = 0, hi = n;
+  while (lo < hi) { const mid = Int((lo + hi) / 2); if (items[mid].d > f.dist) lo = mid + 1; else hi = mid; }
+  const want = lo;
+  if (want === f.slot) return;
+  let ns = want;
+  if (f.slot >= 0) {
+    const hwid = FM.hw[f.hd] * f.sk * 0.5 + 10, hh = 110 * f.sk + 10;
+    const fx0 = f.sx - hwid, fx1 = f.sx + hwid, fy0 = f.sy - hh, fy1 = f.sy + hh;
+    ns = f.slot;
+    const stp = want < f.slot ? -1 : 1;
+    while (ns !== want) {
+      const it = items[stp < 0 ? ns - 1 : ns];
+      if (it.x1 > fx0 && it.x0 < fx1 && it.y1 > fy0 && it.y0 < fy1) break;
+      ns += stp;
+    }
+    if (ns === f.slot) return;
+  }
+  f.slot = ns;
+}
+
+// which views make up the fish this frame, and how strongly (see drawFish in ClownScene.brs for the reasoning)
+function poseFish(f) {
+  const pp = proj(f.X, f.Y, f.Z);
+  f.sx = pp.x; f.sy = pp.y; f.dist = pp.d;
+  f.sk = pp.k / FM.pxu * fishK;
+  placeFish(f);
+  const nH = FM.nH, nF = FM.nF;
+  const hf = f.h / TAU * nH, hn = mod(Int(hf + 0.5), nH);
+  if (hn !== f.hd) { f.hp = f.hd; f.hd = hn; f.ht = 0; }
+  f.ht = cl(f.ht + dt / 0.07, 0, 1);
+  const h0 = mod(Int(hf), nH), a = hf - Int(hf), h1 = (h0 + 1) % nH;
+  const hw = FM.hw, wT = hw[h0] * (1 - a) + hw[h1] * a;
+  const sxd = wT / hw[f.hd], sxp = wT / hw[f.hp];
+  const f0 = mod(Int(f.ph / TAU * nF + 0.5), nF);
+  let wPc = 0, wPm = 0, wPs = 0, wt0 = 1, wt1 = 0;
+  const tc = [0, 0, 0, 0, 0, 0], tsx = [1, 1, 1, 1, 1, 1];
+  f.hPrev = f.h;
+  if (f.tT >= 0) {
+    const p = cl(f.tT, 0, 1), tl = FM.turn;
+    const hwT = 0.0225 / f.tDur, pxT = 0.12 / f.tDur;
+    const mC = (tl.cma + tl.cmb) / 2, mM = (tl.msa + tl.msb) / 2, mS = (tl.sa + tl.sb) / 2 + pxT * 2 / 3 - hwT;
+    const ramp = c => cl((p - c + hwT) / (2 * hwT), 0, 1);
+    wPc = cl((p - pxT + 2 * hwT) / (2 * hwT), 0, 1) * (1 - ramp(mC));
+    wPm = ramp(mC) * (1 - ramp(mM));
+    wPs = ramp(mM) * (1 - ramp(mS));
+    const nT = FM.nT, side = f.tE > 0 ? 1 : 0;
+    const tf = f.h / TAU * nT, ta = tf - Int(tf), ti = mod(Int(tf), nT), ti2 = (ti + 1) % nT;
+    wt0 = ta < 0.5 ? 1 : 0; wt1 = 1 - wt0;   // the nearest turn angle only
+    const tb = nH * nF, thw = FM.thw, tk = FM.tk;
+    for (let pi = 0; pi < 3; pi++) {
+      const bp = (pi * 2 + side) * nT, wP = thw[bp + ti] * (1 - ta) + thw[bp + ti2] * ta;
+      tc[pi * 2] = tb + bp + ti; tc[pi * 2 + 1] = tb + bp + ti2;
+      tsx[pi * 2] = tk * wP / thw[bp + ti]; tsx[pi * 2 + 1] = tk * wP / thw[bp + ti2];
+    }
+  }
+  const hvW = f.mode === 'swim' ? 1 - f.mt : f.mt;
+  const nHF = FM.nHF, hbase = nH * nF + 6 * FM.nT;
+  const gf = f.hph / TAU * nHF, gb = gf - Int(gf), g0 = mod(Int(gf), nHF), g1 = (g0 + 1) % nHF;
+  const hk = FM.hk, t = f.ht, sw = cl(1 - wPc - wPm - wPs, 0, 1), tkk = FM.tk, swS = sw * (1 - hvW), swH = sw * hvW;
+  const cells = [f.hd * nF + f0, f.hp * nF + f0, tc[0], tc[1], tc[2], tc[3], tc[4], tc[5],
+    hbase + f.hd * nHF + g0, hbase + f.hd * nHF + g1, hbase + f.hp * nHF + g0, hbase + f.hp * nHF + g1];
+  const sxs = [sxd, sxp, tsx[0], tsx[1], tsx[2], tsx[3], tsx[4], tsx[5], sxd * hk, sxd * hk, sxp * hk, sxp * hk];
+  const sya = [1, 1, tkk, tkk, tkk, tkk, tkk, tkk, hk, hk, hk, hk];
+  let ws = [swS * t, swS * (1 - t), wPc * wt0, wPc * wt1, wPm * wt0, wPm * wt1, wPs * wt0, wPs * wt1,
+    swH * t * (1 - gb), swH * t * gb, swH * (1 - t) * (1 - gb), swH * (1 - t) * gb];
+  // into and out of a turn: the in-between curls, one picture at a time
+  if (f.tT >= 0) {
+    const pE = 0.12 / f.tDur, pq = cl(f.tT, 0, 1), sd = f.tE > 0 ? 1 : 0, eB = nH * nF + 6 * FM.nT + nH * FM.nHF;
+    let eCell = -1;
+    if (pq < pE) { const k = Int(pq / pE * 4); if (k >= 1) eCell = eB + ((k - 1) * 2 + sd) * nH + f.hs; }
+    else {
+      const mSx = (FM.turn.sa + FM.turn.sb) / 2, pX = 0.12 / f.tDur;
+      if (pq >= mSx && pq < mSx + pX * 2 / 3) { const k = Math.min(1, Int((pq - mSx) / (pX / 3))); eCell = eB + 6 * nH + (k * 2 + sd) * nH + f.he; }
+    }
+    if (eCell >= 0) { f.draw = [[eCell, 1, FM.tk, FM.tk]]; return setTint(f); }
+  }
+  // the four heaviest views: the heaviest opaque, each further one "over" it at w / (sum of weights so far)
+  const order = ws.map((_, i) => i).sort((x, y) => ws[y] - ws[x]);
+  f.draw = []; let acc = 0;
+  for (let i = 0; i < 4; i++) {
+    const k = order[i], wk = ws[k];
+    if (wk < 0.02 && i > 0) continue;
+    acc += wk;
+    const op = i === 0 ? 1 : wk / acc;
+    if (op > 0.015) f.draw.push([cells[k], op, sxs[k], sya[k]]);
+  }
+  setTint(f);
+}
+function setTint(f) { f.tint = Int(cl((f.dist - dNear) / (dFar - dNear + 0.01), 0, 1) * 3.99); }
+
+// a fish's windows: cell [sheet, x, y, w, h, ax, ay] placed with its anchor (ax, ay) at the fish's screen position
+const off = document.createElement('canvas'); off.width = 1400; off.height = 1000;
+const ox = off.getContext('2d');
+function drawFish(f) {
+  const tint = TINTS[f.tint || 0], plain = tint[0] === 1;
+  const rects = f.draw.map(([cell, op, sx, sy]) => {
+    const c = FM.cells[cell], kx = f.sk * sx, ky = f.sk * sy;
+    return [c, op, f.sx - kx * c[5], f.sy - ky * c[6], c[3] * kx, c[4] * ky];
+  });
+  if (plain) {
+    for (const [c, op, x, y, w, h] of rects) { ctx.globalAlpha = op; ctx.drawImage(sheets[c[0]], c[1], c[2], c[3], c[4], x, y, w, h); }
+    ctx.globalAlpha = 1; return;
+  }
+  // tinted: draw the fish on its own, then darken it (source-atop: only where the fish is), then onto the scene
+  let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
+  for (const r of rects) { x0 = Math.min(x0, r[2]); y0 = Math.min(y0, r[3]); x1 = Math.max(x1, r[2] + r[4]); y1 = Math.max(y1, r[3] + r[5]); }
+  x0 = Math.floor(x0) - 1; y0 = Math.floor(y0) - 1;
+  const bw = Math.min(off.width, Math.ceil(x1 - x0) + 2), bh = Math.min(off.height, Math.ceil(y1 - y0) + 2);
+  ox.globalCompositeOperation = 'source-over'; ox.globalAlpha = 1; ox.clearRect(0, 0, bw, bh);
+  for (const [c, op, x, y, w, h] of rects) { ox.globalAlpha = op; ox.drawImage(sheets[c[0]], c[1], c[2], c[3], c[4], x - x0, y - y0, w, h); }
+  // a per-channel multiply by the tint: source-atop black takes the brightness down, a faint green fill adds the water
+  const kAvg = (tint[0] + tint[1] + tint[2]) / 3;
+  ox.globalCompositeOperation = 'source-atop'; ox.globalAlpha = 1 - kAvg;
+  ox.fillStyle = `rgb(0,${Math.round(255 * (tint[1] - kAvg) / (1 - kAvg) )},${Math.round(255 * Math.max(0, tint[2] - kAvg) / (1 - kAvg))})`;
+  ox.fillRect(0, 0, bw, bh);
+  ctx.drawImage(off, 0, 0, bw, bh, x0, y0, bw, bh);
+}
+
+let last = 0, fade = 1, frames = 0, fpsT = 0, fps = 0, hud = location.hash === '#hud';
+function frame(now) {
+  let raw = (now - last) / 1000; last = now;
+  if (raw > 0.1) raw = 0.1;
+  dt = raw; T += dt;
+  // sway: a surge wave travelling across the bed, plus a little of each tentacle's own motion
+  const w1 = T * TAU / 6.5, w2 = T * TAU / 2.9;
+  for (const it of items) it.rot = it.a0 + it.amp * (Math.sin(w1 - it.x * 0.0021 - it.y * 0.0008) * 0.8 + Math.sin(w2 + it.x * 0.004) * 0.2) + 0.015 * Math.sin(T * 1.3 + it.ph);
+  for (const f of fish) { updFish(f, dt); poseFish(f); }
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.drawImage(bg, 0, 0, W, H);
+  // slot k = after the k farthest tentacles
+  for (let k = 0; k <= items.length; k++) {
+    for (const f of fish) if (f.slot === k) { ctx.setTransform(1, 0, 0, 1, 0, 0); drawFish(f); }
+    if (k === items.length) break;
+    const it = items[k], cs = Math.cos(it.rot), sn = Math.sin(it.rot);
+    // SceneGraph rotation is counter-clockwise on screen (y down): canvas rotate(-r)
+    ctx.setTransform(cs, -sn, sn, cs, it.x, it.y);
+    ctx.drawImage(it.im, -it.px, -it.py);
+  }
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  if (fade > 0) {   // reveal in one fade, as on the TV
+    fade = Math.max(0, fade - dt / 1.2);
+    ctx.globalAlpha = fade; ctx.fillStyle = '#020a05'; ctx.fillRect(0, 0, W, H); ctx.globalAlpha = 1;
+  }
+  frames++; fpsT += raw;
+  if (fpsT > 1) { fps = frames / fpsT; frames = 0; fpsT = 0; if (hud) showHud(); }
+  requestAnimationFrame(frame);
+}
+function showHud() {
+  const el = document.getElementById('hud'); el.style.display = hud ? 'block' : 'none';
+  el.textContent = `${fps.toFixed(1)} frames/s, ${T.toFixed(1)} s\n` + fish.map(f => `fish ${f.i}: ${f.tT >= 0 ? 'turn' : f.hover > 0 ? 'pause' : f.mode}  v ${f.v.toFixed(2)}  slot ${f.slot}/${items.length}`).join('\n');
+}
+
+// full screen on click or F; the cursor and the caption hide after a few idle seconds
+function toggleFull() { if (document.fullscreenElement) document.exitFullscreen(); else document.documentElement.requestFullscreen?.(); }
+cv.addEventListener('click', toggleFull);
+addEventListener('keydown', e => {
+  if (e.key === 'f' || e.key === 'F') toggleFull();
+  if (e.key === 'd' || e.key === 'D') { hud = !hud; showHud(); }
+});
+let idleT;
+function wake() { document.body.classList.remove('idle'); clearTimeout(idleT); idleT = setTimeout(() => document.body.classList.add('idle'), 4000); }
+addEventListener('mousemove', wake); wake();
+
+start().catch(e => { document.getElementById('load').textContent = 'Could not start: ' + e.message; });
+</script>
+</body></html>
