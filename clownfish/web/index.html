@@ -47,24 +47,30 @@ function loadImg(name) {
 }
 
 let M, FM, CAM, bg, items = [], sheets = [], fish = [];
-let T = 0, dt = 1 / 60, dFar, dNear;
+let T = 0, dt = 1 / 60;
 const fishK = 0.52;
-// further fish are seen through more water: a little greener and dimmer (the TV's blendColor, a per-channel multiply)
-const TINTS = [[1, 1, 1], [0xE6 / 255, 0xEE / 255, 0xE8 / 255], [0xCC / 255, 0xDC / 255, 0xD2 / 255], [0xB4 / 255, 0xCA / 255, 0xBC / 255]];
+const SIZES = [1.08, 0.94, 0.8, 0.66];   // as in a real group: one large female, a smaller male, two young ones
+let cur = -1, curDir = 1, curNext = rr(30, 50);   // the current (see currentAt)
+let specks = [], shadowIm, speckIm, tick = 0;
 
 async function start() {
   M = await (await fetch(IMG + 'meta.json')).json();
   FM = M.fish; CAM = M.cam;
-  const names = [M.bg, ...FM.sheets.map(s => s.uri)];
+  const names = ['fish_shadow.png', 'speck.png', M.bg, ...FM.sheets.map(s => s.uri)];
   for (const L of M.layers) for (const it of L.items) names.push(it.uri);
   const ims = await Promise.all(names.map(loadImg));
   const byName = {}; names.forEach((n, i) => byName[n] = ims[i]);
-  bg = byName[M.bg];
+  bg = byName[M.bg]; shadowIm = byName['fish_shadow.png']; speckIm = byName['speck.png'];
+  for (let i = 0; i < 14; i++) specks.push({ x: rr(0, W), y: rr(0, H), vx: rr(-7, 7), vy: rr(-5, 3), ph: rr(0, TAU), pk: rr(0.12, 0.34), sz: rr(5, 13) });
+  const mgx = M.margin[0] - 8, mgy = M.margin[1] - 4;   // an image has an empty margin around its tentacle
   sheets = FM.sheets.map(s => byName[s.uri]);
   for (const L of M.layers) for (const it of L.items)
-    items.push({ im: byName[it.uri], x: it.x, y: it.y, px: it.px, py: it.py, a0: it.a0, amp: it.amp, ph: it.ph, rot: it.a0, d: it.d,
-      x0: it.x - it.px, y0: it.y - it.py, x1: it.x - it.px + it.w, y1: it.y - it.py + it.h });
-  dFar = items[0].d; dNear = items[items.length - 1].d;
+    items.push({ im: byName[it.uri], w: it.w, h: it.h, x: it.x, y: it.y, px: it.px, py: it.py, a0: it.a0, amp: it.amp, ph: it.ph, rot: it.a0, bend: 0, bendV: 0, bendT: 0, push: [0, 0, 0, 0, 0, 0], lit: 1, wob: it.amp < 0.01 ? 0.0015 : 0.015, d: it.d,
+      x0: it.x - it.px + mgx, y0: it.y - it.py + mgy, x1: it.x - it.px + it.w - mgx, y1: it.y - it.py + it.h - mgy });
+  for (const it of items) {
+    it.dk = document.createElement('canvas'); it.dk.width = it.im.width; it.dk.height = it.im.height;
+    const x = it.dk.getContext('2d'); x.drawImage(it.im, 0, 0); x.globalCompositeOperation = 'source-in'; x.fillStyle = '#000'; x.fillRect(0, 0, it.dk.width, it.dk.height);
+  }
   for (let i = 0; i < M.nFish; i++) fish.push(newFish(i));   // (pickTarget looks at the fish created so far)
   document.getElementById('load').remove();
   last = performance.now();
@@ -90,7 +96,7 @@ function proj(X, Y, Z) {
 function newFish(i) {
   const an = M.anchors[Int(Math.random() * M.anchors.length)];
   const f = { i, X: an[0] + rr(-1, 1), Y: an[1] + rr(-1, 1), Z: an[2] + rr(0.2, 0.9), h: rr(0, TAU), v: 0, vz: 0, ph: rr(0, TAU) };
-  Object.assign(f, { tX: f.X, tY: f.Y, tZ: f.Z, timer: 0, hover: 0, tint: 0, slot: -1, legK: 1, tT: -1, h0: f.h, tE: 0, tDur: 0.3, boost: 1,
+  Object.assign(f, { tX: f.X, tY: f.Y, tZ: f.Z, timer: 0, hover: 0, lum: 1, gz: f.Z - 0.5, gzT: f.Z - 0.5, sz: SIZES[i % SIZES.length], slot: -1, cur: 0, nest: 0, dz: 0, held: 0, lX: f.X, lY: f.Y, lZ: f.Z, legK: 1, tT: -1, h0: f.h, tE: 0, tDur: 0.3, boost: 1,
     phSet: true, turnWait: 0, hPrev: f.h, hph: rr(0, TAU), near: 99, sepT: 0, lastPause: false, prog: 0, progT: 0, mode: 'swim', mt: 1, hs: 0, he: 0 });
   f.hd = Int(f.h / TAU * FM.nH + 0.5) % FM.nH; f.hp = f.hd; f.ht = 1;
   f.sx = 960; f.sy = 540; f.sk = 1; f.dist = 20;
@@ -102,26 +108,34 @@ function newFish(i) {
 // next place to swim to: beside or just above a bulb, well inside the screen, clear of the other fish and where they're
 // heading. Each trip has its own pace; fairly often a pause instead (never two in a row)
 function pickTarget(f) {
-  if (Math.random() < 0.3 && f.hover <= 0 && !f.lastPause) {
+  // a pause only after really having gone somewhere; a fish that gave up on a route (redo) keeps roughly its direction
+  // (choosing freely, it turned back and forth on the spot)
+  const redo = f.lastPause && f.hover <= 0 && f.timer > 0, moved = dist3(f.X, f.Y, f.Z, f.lX, f.lY, f.lZ) > 2;
+  if (moved) { f.lX = f.X; f.lY = f.Y; f.lZ = f.Z; }
+  if (Math.random() < 0.3 && f.hover <= 0 && !f.lastPause && moved) {
     f.lastPause = true;
     f.hover = rr(2.5, 5); f.tX = f.X; f.tY = f.Y; f.tZ = f.Z; f.timer = f.hover + 0.5;
     f.prog = 0; f.progT = 0;
     return;
   }
-  f.lastPause = false; f.hover = 0;
+  f.lastPause = false; f.hover = 0; f.nest = 0;
+  if (!redo && moved && Math.random() < 0.45 && pickNest(f)) return;
   const r = Math.random();
   f.legK = r < 0.55 ? rr(0.5, 0.68) : r < 0.85 ? rr(0.3, 0.45) : rr(0.8, 1.0);
   let found = false, bestS = -99, bX = 0, bY = 0, bZ = 0;
   const ans = M.anchors;
-  for (let tries = 1; tries <= 24; tries++) {
-    const an = ans[Int(Math.random() * ans.length)];
+  for (let tries = 1; tries <= 30; tries++) {
+    // every other try a spot in the open just in front of the bed, anywhere on the screen (the swaying bulbs alone left
+    // too few places: the fish crowded together and dithered)
+    const open = tries % 2 === 0 ? openSpot() : null, an = open || ans[Int(Math.random() * ans.length)];
     const dxa = an[0] - f.X, dya = an[1] - f.Y;
     if (dxa * dxa + dya * dya < 49 || tries > 12) {
       const a = rr(0, TAU), rd = an[3] * rr(1.1, 2.2);
-      const tX = an[0] + Math.cos(a) * rd, tY = an[1] + Math.sin(a) * rd;
+      let tX = an[0] + Math.cos(a) * rd, tY = an[1] + Math.sin(a) * rd;
       let tZ = an[2] + rr(-0.1, 0.7); if (Math.random() < 0.2) tZ = an[2] + rr(0.9, 1.6);
+      if (open) { tX = an[0]; tY = an[1]; tZ = an[2]; }
       const pp = proj(tX, tY, tZ);
-      if (pp.x > 170 && pp.x < 1750 && pp.y > 140 && pp.y < 960 && pp.k / FM.pxu * fishK < 1.5) {
+      if (pp.x > 170 && pp.x < 1750 && pp.y > 140 && pp.y < 960 && pp.d < farAt(pp.x, pp.y) - 0.3 && pp.k / FM.pxu * fishK * f.sz < 1.5) {
         let clr = 99;
         for (const g of fish) {
           if (g.i === f.i) continue;
@@ -131,9 +145,14 @@ function pickTarget(f) {
           if (gd < 3.5 && gd < ud && ud > 0.01 && gd > 0.01 && (gx * ux + gy * uy) / (gd * ud) > 0.57 && clr > 0.9) clr = 0.9;
         }
         const trip = dist3(tX, tY, tZ, f.X, f.Y, f.Z);
-        let sc = clr; if (trip < 2.5) sc = sc - 2.5 + trip;
+        const pm = proj((tX + f.X) / 2, (tY + f.Y) / 2, (tZ + f.Z) / 2);   // the way there stays in front of the backdrop too
+        if (pm.d > farAt(pm.x, pm.y) && clr > 1.2) clr = 1.2;
+        let sc = clr; if (trip < 2.5) sc -= 2 * (2.5 - trip);
+        if (redo) sc -= 1.2 * (1 - ((tX - f.X) * Math.cos(f.h) - (tY - f.Y) * Math.sin(f.h)) / (Math.hypot(tX - f.X, tY - f.Y) + 0.01));
+        // held against a tentacle: go round it, sideways, rather than on toward its other side
+        if (f.held > 0.8) sc -= 2.5 * cl(Math.abs(pp.d - f.dist) / (Math.abs(pp.x - f.sx) / pp.k + 0.3) - 0.5, 0, 1);
         if (sc > bestS) { bestS = sc; bX = tX; bY = tY; bZ = tZ; }
-        if (clr >= 1.8 && trip >= 2.5) { found = true; break; }
+        if (sc >= 1.8 && trip >= 2.5) { found = true; break; }
       }
     }
   }
@@ -142,11 +161,39 @@ function pickTarget(f) {
   f.prog = dist3(f.X, f.Y, f.Z, f.tX, f.tY, f.tZ); f.progT = 0;
 }
 
+// distance from the camera of the nearest backdrop tentacle around a spot on the screen (M.far, 32 x 18 cells)
+function farAt(sx, sy) { return M.far[Int(cl(sy / 60, 0, 17))][Int(cl(sx / 60, 0, 31))]; }
+
+// now and then a fish goes to snuggle up against a bulb, as clownfish do with their anemone: f.nest 1 = on its way, 2 =
+// there, wriggling against it (one fish at a time)
+function pickNest(f) {
+  if (fish.some(g => g.nest > 0)) return false;
+  for (let t = 0; t < 12; t++) {
+    const an = M.anchors[Int(Math.random() * M.anchors.length)], side = an[0] > f.X ? -1 : 1;
+    const tX = an[0] + side * (an[3] + 0.3 * f.sz), tY = an[1] - 0.25, tZ = an[2] + 0.15, pp = proj(tX, tY, tZ), trip = dist3(tX, tY, tZ, f.X, f.Y, f.Z);
+    if (trip < 1.5 || trip > 7 || pp.x < 170 || pp.x > 1750 || pp.y < 140 || pp.y > 960 || pp.d > farAt(pp.x, pp.y) - 0.3 || pp.k / FM.pxu * fishK * f.sz > 1.5) continue;
+    if (fish.some(g => g.i !== f.i && Math.min(dist3(tX, tY, tZ, g.X, g.Y, g.Z), dist3(tX, tY, tZ, g.tX, g.tY, g.tZ)) < 1.8)) continue;
+    f.nest = 1; f.tX = tX; f.tY = tY; f.tZ = tZ; f.legK = rr(0.42, 0.58);
+    f.timer = cl(trip / (0.6 * f.legK + 0.05) * 1.6 + 2, 4, 20); f.prog = trip; f.progT = 0;
+    return true;
+  }
+  return false;
+}
+
+// a random spot on the screen, 0.5 to 2 in front of the backdrop there (or among the swaying bulbs, where that's all there is)
+function openSpot() {
+  const sx = rr(190, 1730), sy = rr(160, 940), b = farAt(sx, sy), d = (b > 90 ? 16.5 : b) - rr(0.5, 2), c = CAM.c;
+  const u = (sx - 960) / CAM.focal, v = (540 - sy) / CAM.focal, z = d / Math.sqrt(1 + u * u + v * v);
+  return [0, 1, 2].map(i => c[i] + z * (CAM.f[i] + u * CAM.r[i] + v * CAM.u[i])).concat(0);
+}
+
 function updFish(f, dt) {
   f.timer -= dt;
   if (f.hover > 0) f.hover -= dt;
   let dx = f.tX - f.X, dy = f.tY - f.Y, dz = f.tZ - f.Z, d = Math.hypot(dx, dy);
-  if (f.hover <= 0 && (f.timer < 0 || (d < 0.6 && Math.abs(dz) < 0.4))) pickTarget(f);
+  if (f.nest === 1 && d < 0.45 && Math.abs(dz) < 0.4) {
+    f.nest = 2; f.lastPause = true; f.hover = rr(3.5, 5.5); f.timer = f.hover + 0.5; f.tX = f.X; f.tY = f.Y; f.tZ = f.Z;
+  } else if (f.hover <= 0 && (f.timer < 0 || (d < 0.6 && Math.abs(dz) < 0.4 && f.nest !== 1))) pickTarget(f);
   // never stuck: no 0.3 closer in 4 s -> somewhere new
   if (f.hover <= 0) {
     dx = f.tX - f.X; dy = f.tY - f.Y; dz = f.tZ - f.Z; d = Math.hypot(dx, dy);
@@ -157,20 +204,20 @@ function updFish(f, dt) {
   let want = 0;
   if (f.hover <= 0) want = cl(d / 1.5, 0, 1) * 1.05 * f.legK;
   // keeping apart, and slowing behind a fish that's in the way
-  f.near = 99; let blk = false;
+  f.near = 99; let blk = false, big = false;
   for (const g of fish) {
     if (g.i === f.i) continue;
     const ex = f.X - g.X, ey = f.Y - g.Y, ez = f.Z - g.Z, dd = Math.sqrt(ex * ex + ey * ey + ez * ez);
     if (dd < 2.4 && dd > 0.01) {
-      const pk = (2.4 - dd) * 0.5 * dt / dd;
+      const pk = (2.4 - dd) * g.sz / (f.sz + g.sz) * dt / dd;   // the smaller fish gives way
       f.X += ex * pk; f.Y += ey * pk; f.Z += ez * pk * 0.5;
-      if (-(ex * Math.cos(f.h) - ey * Math.sin(f.h)) > 0.5 * dd) blk = true;
+      if (-(ex * Math.cos(f.h) - ey * Math.sin(f.h)) > 0.5 * dd) { blk = true; if (g.sz < f.sz) big = true; }
       if (dd < f.near) f.near = dd;
     }
   }
   if (blk) {
-    want *= 0.6; f.sepT += dt;
-    if (f.sepT > 1.5 && f.hover <= 0) { f.sepT = 0; f.lastPause = true; pickTarget(f); }
+    want *= big ? 0.85 : 0.6; f.sepT += dt;   // a big fish barely slows for a small one; a small one soon turns aside
+    if (f.sepT > (big ? 2 : 1) && f.hover <= 0) { f.sepT = 0; f.lastPause = true; pickTarget(f); }
   } else f.sepT = 0;
   // flick turns: wind-up (C), swing, power stroke, recovery
   let spdK = 1; f.boost = 1;
@@ -220,17 +267,36 @@ function updFish(f, dt) {
   const wantVz = cl(dz * 0.8, -0.22 * f.v - 0.18, 0.22 * f.v + 0.18);
   f.vz += (wantVz - f.vz) * cl(dt * 2, 0, 1);
   f.Z += f.vz * dt;
+  // a current carries the fish along a little, the small ones more (not off the screen)
+  f.cur = currentAt(f.sx);
+  if (f.cur * curDir > 0 ? f.sx < 1740 : f.sx > 180) f.X += f.cur * curDir * 0.32 / f.sz * dt;
+  // never further away than a backdrop tentacle it is over (the backdrop is drawn behind everything): eased straight
+  // toward the camera, so it stays put on the screen
+  const ovr = f.dist - farAt(f.sx, f.sy) + 0.2;
+  // the same way, a fish overlapping a tentacle stays on the side of it it's drawn on (f.dz, from placeFish)
+  let kq = f.slot >= 0 ? cl(-f.dz * 4, -1.5, 1.5) : 0;
+  if (ovr > 0 && f.slot >= 0) kq = cl(ovr * 4, kq, 1.5);
+  // held there for a second while trying to swim on: somewhere else, round the side
+  if (f.hover <= 0 && Math.abs(kq) > 0.15) f.held += dt; else f.held = Math.max(0, f.held - dt * 2);
+  if (f.held > 1) { f.lastPause = true; pickTarget(f); f.held = 0; }
+  if (kq !== 0) {
+    kq *= dt / f.dist; const c = CAM.c;
+    f.X += (c[0] - f.X) * kq; f.Y += (c[1] - f.Y) * kq; f.Z += (c[2] - f.Z) * kq;
+  }
+  if (f.nest === 2 && f.hover > 0) { f.X += Math.cos(T * 5.6 + f.i) * 0.2 * dt; f.hph += 2 * dt; }   // wriggling
   if (f.hover > 0) f.Z += Math.sin(T * 2.3 + f.i) * 0.06 * dt;
   // tail beat rises gently with speed; the pectoral rowing / hover cycle follows the pace
   const ef = cl((f.v - 0.5) / 0.5, 0, 1);
   f.ph += TAU * FM.beat * (1.12 + 0.3 * ef) * f.boost * dt;
-  f.hph += TAU * (0.9 + 1.2 * cl(f.v / 0.5, 0, 1)) * dt;
+  f.hph += TAU * (0.9 + 1.0 * cl(f.v / 0.5, 0, 1) + 0.5 * Math.abs(f.cur)) * dt;
   if (f.hph >= TAU) f.hph -= TAU;
   // swimming <-> hovering: one quick phase-locked switch, with hysteresis
-  if (f.mode === 'swim' && f.tT < 0 && f.v < 0.42) { f.mode = 'hover'; f.mt = 0; f.hph = f.ph; }
-  else if (f.mode === 'hover' && (f.v > 0.52 || f.tT >= 0)) { f.mode = 'swim'; f.mt = 0; f.ph = f.hph; }
+  // only as the tail passes the middle, where the two cycles look alike (elsewhere the fade showed two tails)
+  const mid = Math.abs(Math.sin((f.mode === 'swim' ? f.ph : f.hph) - 4.6)) < 0.2;
+  if (f.mode === 'swim' && f.tT < 0 && f.v < 0.5 && mid) { f.mode = 'hover'; f.mt = 0; f.hph = f.ph; }
+  else if (f.mode === 'hover' && ((f.v > 0.6 && mid) || f.tT >= 0)) { f.mode = 'swim'; f.mt = f.tT >= 0 ? 1 : 0; f.ph = f.hph; }
   if (f.mt < 1) {
-    f.mt = cl(f.mt + dt / 0.15, 0, 1);
+    f.mt = cl(f.mt + dt / 0.06, 0, 1);
     if (f.mode === 'hover') f.ph = f.hph; else f.hph = f.ph;
   }
   if (f.ph >= TAU) f.ph -= TAU;
@@ -242,7 +308,7 @@ function placeFish(f) {
   const n = items.length;
   let lo = 0, hi = n;
   while (lo < hi) { const mid = Int((lo + hi) / 2); if (items[mid].d > f.dist) lo = mid + 1; else hi = mid; }
-  const want = lo;
+  const want = lo; f.dz = 0;
   if (want === f.slot) return;
   let ns = want;
   if (f.slot >= 0) {
@@ -252,7 +318,7 @@ function placeFish(f) {
     const stp = want < f.slot ? -1 : 1;
     while (ns !== want) {
       const it = items[stp < 0 ? ns - 1 : ns];
-      if (it.x1 > fx0 && it.x0 < fx1 && it.y1 > fy0 && it.y0 < fy1) break;
+      if (it.x1 > fx0 && it.x0 < fx1 && it.y1 > fy0 && it.y0 < fy1) { f.dz = it.d + 0.1 * stp - f.dist; break; }   // held on the side it's drawn on (see updFish)
       ns += stp;
     }
     if (ns === f.slot) return;
@@ -264,12 +330,13 @@ function placeFish(f) {
 function poseFish(f) {
   const pp = proj(f.X, f.Y, f.Z);
   f.sx = pp.x; f.sy = pp.y; f.dist = pp.d;
-  f.sk = pp.k / FM.pxu * fishK;
+  f.sk = pp.k / FM.pxu * fishK * f.sz;
   placeFish(f);
+  lightFish(f, pp.k);
   const nH = FM.nH, nF = FM.nF;
   const hf = f.h / TAU * nH, hn = mod(Int(hf + 0.5), nH);
   if (hn !== f.hd) { f.hp = f.hd; f.hd = hn; f.ht = 0; }
-  f.ht = cl(f.ht + dt / 0.07, 0, 1);
+  f.ht = f.tT >= 0 ? 1 : cl(f.ht + dt / 0.07, 0, 1);   // (turning: one picture at a time, no fading views)
   const h0 = mod(Int(hf), nH), a = hf - Int(hf), h1 = (h0 + 1) % nH;
   const hw = FM.hw, wT = hw[h0] * (1 - a) + hw[h1] * a;
   const sxd = wT / hw[f.hd], sxp = wT / hw[f.hp];
@@ -279,7 +346,7 @@ function poseFish(f) {
   f.hPrev = f.h;
   if (f.tT >= 0) {
     const p = cl(f.tT, 0, 1), tl = FM.turn;
-    const hwT = 0.0225 / f.tDur, pxT = 0.12 / f.tDur;
+    const hwT = 0.002 / f.tDur, pxT = 0.12 / f.tDur;
     const mC = (tl.cma + tl.cmb) / 2, mM = (tl.msa + tl.msb) / 2, mS = (tl.sa + tl.sb) / 2 + pxT * 2 / 3 - hwT;
     const ramp = c => cl((p - c + hwT) / (2 * hwT), 0, 1);
     wPc = cl((p - pxT + 2 * hwT) / (2 * hwT), 0, 1) * (1 - ramp(mC));
@@ -297,7 +364,10 @@ function poseFish(f) {
   }
   const hvW = f.mode === 'swim' ? 1 - f.mt : f.mt;
   const nHF = FM.nHF, hbase = nH * nF + 6 * FM.nT;
-  const gf = f.hph / TAU * nHF, gb = gf - Int(gf), g0 = mod(Int(gf), nHF), g1 = (g0 + 1) % nHF;
+  // the pictures are even steps of one stroke (-1..1), used both ways; its depth varies slowly, so no two are quite alike
+  // (- 4.6: the same tail position as the swim cycle at this phase)
+  const gf = (Math.sin(f.hph - 4.6) * (0.82 + 0.18 * Math.sin(T * 0.6 + f.i * 2)) + 1) / 2 * (nHF - 1);
+  const g0 = Int(cl(gf, 0, nHF - 2)), gb = gf - g0, g1 = g0 + 1;
   const hk = FM.hk, t = f.ht, sw = cl(1 - wPc - wPm - wPs, 0, 1), tkk = FM.tk, swS = sw * (1 - hvW), swH = sw * hvW;
   const cells = [f.hd * nF + f0, f.hp * nF + f0, tc[0], tc[1], tc[2], tc[3], tc[4], tc[5],
     hbase + f.hd * nHF + g0, hbase + f.hd * nHF + g1, hbase + f.hp * nHF + g0, hbase + f.hp * nHF + g1];
@@ -314,7 +384,7 @@ function poseFish(f) {
       const mSx = (FM.turn.sa + FM.turn.sb) / 2, pX = 0.12 / f.tDur;
       if (pq >= mSx && pq < mSx + pX * 2 / 3) { const k = Math.min(1, Int((pq - mSx) / (pX / 3))); eCell = eB + 6 * nH + (k * 2 + sd) * nH + f.he; }
     }
-    if (eCell >= 0) { f.draw = [[eCell, 1, FM.tk, FM.tk]]; return setTint(f); }
+    if (eCell >= 0) { f.draw = [[eCell, 1, FM.tk, FM.tk]]; return; }
   }
   // the four heaviest views: the heaviest opaque, each further one "over" it at w / (sum of weights so far)
   const order = ws.map((_, i) => i).sort((x, y) => ws[y] - ws[x]);
@@ -326,23 +396,64 @@ function poseFish(f) {
     const op = i === 0 ? 1 : wk / acc;
     if (op > 0.015) f.draw.push([cells[k], op, sxs[k], sya[k]]);
   }
-  setTint(f);
 }
-function setTint(f) { f.tint = Int(cl((f.dist - dNear) / (dFar - dNear + 0.01), 0, 1) * 3.99); }
+
+// light and shadow: the fish takes the brightness of the anemone around it; its shadow falls on the bulbs below it
+function lightFish(f, kpx) {
+  f.lum += (lightAt(f.sx, f.sy) - f.lum) * cl(dt * 2.5, 0, 1);
+  const b = 0.58 + 0.42 * f.lum;
+  f.col = [b * (0.93 + 0.07 * f.lum), b, b * (0.95 + 0.05 * f.lum)];
+  f.gz += (f.gzT - f.gz) * cl(dt * 2, 0, 1);
+  const gap = cl(f.Z - f.gz, 0.25, 3), q = proj(f.X + 0.15 * gap, f.Y, f.Z - gap);
+  const L = 3.4 * fishK * f.sz * kpx * (1.1 + 0.2 * gap), ch = Math.cos(f.h), sh = Math.sin(f.h);
+  const wd = L * Math.sqrt(ch * ch + 0.2 * sh * sh), hg = L * Math.sqrt(0.12 * ch * ch + 0.45 * sh * sh);
+  f.shadow = [q.x - wd / 2, q.y - hg / 2, wd, hg, cl(0.62 - 0.2 * gap, 0, 0.55)];
+}
+function lightAt(sx, sy) {
+  const g = M.light; let u = cl(sx / 60 - 0.5, 0, 30.99), v = cl(sy / 60 - 0.5, 0, 16.99);
+  const iu = Int(u), iv = Int(v); u -= iu; v -= iv;
+  const r0 = g[iv], r1 = g[iv + 1];
+  return (r0[iu] * (1 - u) + r0[iu + 1] * u) * (1 - v) + (r1[iu] * (1 - u) + r1[iu + 1] * u) * v;
+}
+// now and then (every 1.5 to 3 minutes; C starts one) a current sweeps across: cur is the time since it started (-1:
+// none), and this is its strength at screen position sx. It crosses in ~1.5 s, builds up, lets go and swings a little past
+function currentAt(sx) {
+  if (cur < 0) return 0;
+  let q = cl(sx / W, 0, 1); q = cur - 1.5 * (curDir < 0 ? 1 - q : q);
+  if (q <= 0) return 0;
+  if (q < 2.2) { q /= 2.2; return q * q * (3 - 2 * q); }
+  return Math.exp(-(q - 2.2) / 1.6) * Math.cos((q - 2.2) * 0.9);
+}
+function startCurrent() { cur = 0; curDir = Math.random() < 0.5 ? -1 : 1; }
+// a fish brushing past pushes the bulbs near it aside (they swing back on a soft spring), and the height of the bed
+// under it, for its shadow. M.anchors[j] is items[j]'s bulb
+function nudge(f) {
+  const reach = 0.9 * f.sz; let sw = 0, sz = 0;
+  for (let j = 0; j < items.length; j++) {
+    const an = M.anchors[j], it = items[j], ex = an[0] - f.X, ey = an[1] - f.Y, ez = an[2] - f.Z, h2 = ex * ex + ey * ey;
+    if (h2 < 9) { const w = 1 / (0.2 + h2 * h2); sw += w; sz += w * (an[2] + an[3] * 0.6); }
+    let pv = 0; const lim = an[3] + reach, d2 = h2 + ez * ez;
+    if (d2 < lim * lim) {
+      let c = cl((lim - Math.sqrt(d2)) / reach, 0, 1); c = c * c * (3 - 2 * c);
+      pv = -cl(ex / (an[3] + 0.3), -1, 1) * c * (0.035 + 0.03 * cl(f.v, 0, 1));
+      if (f.nest === 2) pv *= 1 + 0.6 * Math.sin(T * 5.6 + f.i);
+      if (it.amp < 0.01) pv *= 0.12;
+    }
+    it.bendT += pv - it.push[f.i]; it.push[f.i] = pv;
+  }
+  f.gzT = sw > 0.01 ? sz / sw : f.Z - 1.2;
+}
 
 // a fish's windows: cell [sheet, x, y, w, h, ax, ay] placed with its anchor (ax, ay) at the fish's screen position
 const off = document.createElement('canvas'); off.width = 1400; off.height = 1000;
 const ox = off.getContext('2d');
 function drawFish(f) {
-  const tint = TINTS[f.tint || 0], plain = tint[0] === 1;
+  const tint = f.col, sd = f.shadow;
+  ctx.globalAlpha = sd[4]; ctx.drawImage(shadowIm, sd[0], sd[1], sd[2], sd[3]); ctx.globalAlpha = 1;
   const rects = f.draw.map(([cell, op, sx, sy]) => {
     const c = FM.cells[cell], kx = f.sk * sx, ky = f.sk * sy;
     return [c, op, f.sx - kx * c[5], f.sy - ky * c[6], c[3] * kx, c[4] * ky];
   });
-  if (plain) {
-    for (const [c, op, x, y, w, h] of rects) { ctx.globalAlpha = op; ctx.drawImage(sheets[c[0]], c[1], c[2], c[3], c[4], x, y, w, h); }
-    ctx.globalAlpha = 1; return;
-  }
   // tinted: draw the fish on its own, then darken it (source-atop: only where the fish is), then onto the scene
   let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
   for (const r of rects) { x0 = Math.min(x0, r[2]); y0 = Math.min(y0, r[3]); x1 = Math.max(x1, r[2] + r[4]); y1 = Math.max(y1, r[3] + r[5]); }
@@ -350,11 +461,10 @@ function drawFish(f) {
   const bw = Math.min(off.width, Math.ceil(x1 - x0) + 2), bh = Math.min(off.height, Math.ceil(y1 - y0) + 2);
   ox.globalCompositeOperation = 'source-over'; ox.globalAlpha = 1; ox.clearRect(0, 0, bw, bh);
   for (const [c, op, x, y, w, h] of rects) { ox.globalAlpha = op; ox.drawImage(sheets[c[0]], c[1], c[2], c[3], c[4], x - x0, y - y0, w, h); }
-  // a per-channel multiply by the tint: source-atop black takes the brightness down, a faint green fill adds the water
-  const kAvg = (tint[0] + tint[1] + tint[2]) / 3;
-  ox.globalCompositeOperation = 'source-atop'; ox.globalAlpha = 1 - kAvg;
-  ox.fillStyle = `rgb(0,${Math.round(255 * (tint[1] - kAvg) / (1 - kAvg) )},${Math.round(255 * Math.max(0, tint[2] - kAvg) / (1 - kAvg))})`;
-  ox.fillRect(0, 0, bw, bh);
+  // darken to the light where the fish is (the TV's blendColor also takes a few percent more red: not visible here)
+  ox.globalAlpha = 1; ox.globalCompositeOperation = 'source-atop';
+  const k = Math.min(...tint); ox.fillStyle = '#000'; ox.globalAlpha = 1 - k; ox.fillRect(0, 0, bw, bh);
+  ox.globalAlpha = 1;
   ctx.drawImage(off, 0, 0, bw, bh, x0, y0, bw, bh);
 }
 
@@ -365,10 +475,22 @@ function frame(now) {
   dt = raw; T += dt;
   // sway: a surge wave travelling across the bed, plus a little of each tentacle's own motion
   const w1 = T * TAU / 6.5, w2 = T * TAU / 2.9;
-  for (const it of items) it.rot = it.a0 + it.amp * (Math.sin(w1 - it.x * 0.0021 - it.y * 0.0008) * 0.8 + Math.sin(w2 + it.x * 0.004) * 0.2) + 0.015 * Math.sin(T * 1.3 + it.ph);
+  nudge(fish[tick++ % fish.length]);
+  if (cur >= 0) { cur += dt; if (cur > 13) { cur = -1; curNext = rr(90, 180); } }
+  else if ((curNext -= dt) < 0) startCurrent();
+  for (const it of items) {
+    const cu = currentAt(it.x);
+    it.lit = (240 + 15 * Math.sin(T * 0.55 - it.x * 0.0032 + it.y * 0.002) * Math.sin(T * 0.23 + it.x * 0.0015)) / 255;
+    it.bendV += ((it.bendT - it.bend) * 22 - it.bendV * 5) * dt; it.bend += it.bendV * dt;
+    it.rot = it.a0 + cl(it.bend - cu * curDir * (1.3 * it.amp + 0.004 * Math.sin(T * 5 + it.ph)) + it.amp * (1 - 0.6 * Math.abs(cu)) * (Math.sin(w1 - it.x * 0.0021 - it.y * 0.0008) * 0.8 + Math.sin(w2 + it.x * 0.004) * 0.2) + it.wob * Math.sin(T * 1.3 + it.ph), -0.088, 0.088);
+  }
+  for (const q of specks) {
+    q.x += (q.vx + 110 * currentAt(q.x) * curDir + 9 * Math.cos(w1 - q.x * 0.0021)) * dt; q.y += (q.vy + 3 * Math.sin(w2 + q.ph)) * dt;
+    if (q.x < -20) q.x = W + 15; if (q.x > W + 20) q.x = -15; if (q.y < -20) q.y = H + 15; if (q.y > H + 20) q.y = -15;
+  }
   for (const f of fish) { updFish(f, dt); poseFish(f); }
   ctx.setTransform(1, 0, 0, 1, 0, 0);
-  ctx.drawImage(bg, 0, 0, W, H);
+  ctx.drawImage(bg, -6 + 5 * currentAt(960) * curDir, -3, W + 12, H + 7);
   // slot k = after the k farthest tentacles
   for (let k = 0; k <= items.length; k++) {
     for (const f of fish) if (f.slot === k) { ctx.setTransform(1, 0, 0, 1, 0, 0); drawFish(f); }
@@ -376,9 +498,12 @@ function frame(now) {
     const it = items[k], cs = Math.cos(it.rot), sn = Math.sin(it.rot);
     // SceneGraph rotation is counter-clockwise on screen (y down): canvas rotate(-r)
     ctx.setTransform(cs, -sn, sn, cs, it.x, it.y);
-    ctx.drawImage(it.im, -it.px, -it.py);
+    ctx.drawImage(it.im, -it.px, -it.py, it.w, it.h);
+    ctx.globalAlpha = 1 - it.lit; ctx.drawImage(it.dk, -it.px, -it.py, it.w, it.h); ctx.globalAlpha = 1;   // dimmed by its black copy
   }
   ctx.setTransform(1, 0, 0, 1, 0, 0);
+  for (const q of specks) { ctx.globalAlpha = q.pk * (0.6 + 0.4 * Math.sin(T * 0.7 + q.ph)); ctx.drawImage(speckIm, q.x, q.y, q.sz, q.sz); }
+  ctx.globalAlpha = 1;
   if (fade > 0) {   // reveal in one fade, as on the TV
     fade = Math.max(0, fade - dt / 1.2);
     ctx.globalAlpha = fade; ctx.fillStyle = '#020a05'; ctx.fillRect(0, 0, W, H); ctx.globalAlpha = 1;
@@ -397,6 +522,7 @@ function toggleFull() { if (document.fullscreenElement) document.exitFullscreen(
 cv.addEventListener('click', toggleFull);
 addEventListener('keydown', e => {
   if (e.key === 'f' || e.key === 'F') toggleFull();
+  if (e.key === 'c' || e.key === 'C') startCurrent();
   if (e.key === 'd' || e.key === 'D') { hud = !hud; showHud(); }
 });
 let idleT;

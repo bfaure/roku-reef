@@ -28,3 +28,4 @@ roku/images/
 # Clownfish app: the images (clownfish/roku/images/, made by the Blender bake) are committed: the TV app and the
 # browser version (clownfish/web/) both need them, and baking them takes hours
 clownfish/blender/fish/
+clownfish/blender/bake/

@@ -31,6 +31,32 @@ BAND_EDGE = [(775, 250), (655, 600)]      # the middle band's right edge, hidden
 def poly_mask(pts):
     m = Image.new('L', (W, H), 0); ImageDraw.Draw(m).polygon(pts, fill=255); return np.asarray(m) > 127
 body = poly_mask(BODY) & (alpha > .5)
+
+# ---------------------------------------------------------------- the dorsal fin where it crosses the middle white band
+# in the photo this low stretch of fin is a murky blue-purple (the dark water seen through it) with a ragged cut-out
+# edge, which read as a bite out of the fish's back in every side view: repainted as a white membrane with faint rays
+# and the thin black margin the other fins have, its edge a smooth shallow dip
+def saddle(alpha, rgb):
+    X0, X1 = 641, 838
+    xs_ = np.arange(W, dtype=np.float32); t_ = np.clip((xs_ - X0) / (X1 - X0), 0, 1)
+    top = 78 + (64 - 78) * t_ + 50 * np.clip(np.sin(np.pi * t_), 0, 1) ** .8            # the new edge (y) at every x
+    yy_, xx_ = np.mgrid[0:H, 0:W].astype(np.float32)
+    dy = yy_ - top[None, :]
+    # the region between the two orange fin lobes: bounded by their black edge lines
+    l_ = np.interp(yy_, [60, 100, 140, 190, 230], [643, 651, 651, 645, 632]); r_ = np.interp(yy_, [50, 75, 110, 150, 200], [845, 832, 810, 788, 765])
+    reg = np.clip((xx_ - l_) / 3, 0, 1) * np.clip((r_ - xx_) / 3, 0, 1) * np.clip((176 - yy_) / 22, 0, 1)
+    ray = .5 + .5 * np.sin((xx_ + .35 * (yy_ - 100)) / 15 * 2 * np.pi)
+    sh = np.clip((dy - 8) / 60, 0, 1)
+    col = (np.array([.80, .82, .88]) * (1 - sh[..., None]) + np.array([.93, .94, .97]) * sh[..., None]) * (1 - .07 * (ray * (1 - sh))[..., None])
+    wob = 9 + 1.5 * np.sin(xx_ / 7.0) + 1.0 * np.sin(xx_ / 3.1)
+    mar = np.clip((wob - dy) / 2.5, 0, 1)[..., None]
+    col = col * (1 - mar) + np.array([.05, .04, .05]) * mar
+    a_new = np.clip(dy / 2.0, 0, 1)
+    rgb = rgb * (1 - reg[..., None]) + col * reg[..., None]
+    alpha = alpha * (1 - reg) + a_new * reg
+    return alpha.astype(np.float32), rgb.astype(np.float32), (reg > .01) & (dy < 42)
+alpha, rgb, membrane = saddle(alpha, rgb)
+body &= ~membrane          # thin fin, not body: given body thickness, its black margin bulged into a blob
 pect = poly_mask(PECT)
 pect_d = ndi.binary_dilation(pect, iterations=9) & (alpha > .02)   # include the fin's black margin
 
@@ -90,7 +116,7 @@ fill = rgb * (1 - soft) + fill * soft
 # the body is solid: the cut-out's soft, partly transparent pixels along the top of the back and the belly are fine
 # seen side-on, but seen head-on you look along that strip and it showed as a see-through patch behind the head. Only
 # the fins keep their soft, see-through edges (fin membranes are translucent at the edge)
-solid = ndi.binary_dilation(poly_mask(BODY) & (alpha > .5), iterations=3) & poly_mask(BODY) & (alpha > .08)
+solid = ndi.binary_dilation(poly_mask(BODY) & (alpha > .5), iterations=3) & poly_mask(BODY) & (alpha > .08) & ~membrane
 alpha_out = np.where(solid, 1.0, alpha)
 out = np.dstack([np.clip(fill, 0, 1), alpha_out])
 Image.fromarray((out * 255).astype(np.uint8)).save(os.path.join(OUT, 'body.png'))

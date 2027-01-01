@@ -113,6 +113,7 @@ for side in (-1, 1):
     ob.location = to3(hx, hmid, side * (th + 1.5)); ob.parent = body
     fins.append((ob, side, th))
 
+STROKE = arg('--stroke', 9.0, float)   # hover: how far through the stroke, -1..1 (see pose)
 def pose(phase):
     """swim pose: the body wave and the pectoral stroke at this point of the cycle (0..1)"""
     ph = phase * math.tau
@@ -120,6 +121,11 @@ def pose(phase):
     u = np.clip((NOSE_X - (co[:, 0] / K + PW / 2)) / NOSE_X, 0, 1.2)
     env = np.clip((u - .3) / .7, 0, 1) ** 1.5
     off = AMP * LEN * env * np.sin(ph - 4.6 * u)
+    if abs(STROKE) <= 1:
+        # slow swimming and hovering: the whole pose depends on one number, the stroke, so the same pictures serve the
+        # stroke going out and coming back, and evenly spaced strokes give even steps of movement (evenly spaced moments
+        # of a cycle gave big jumps mid-stroke). The tail lags by bending most at its end
+        off = AMP * LEN * env * STROKE
     # turning: a C-bend about the middle of the body (head and tail both swing toward the inside of the turn, the
     # tail more), on top of the swim wave; the body length along the curve is kept roughly constant by pulling the
     # ends in a little
@@ -149,7 +155,8 @@ def pose(phase):
     for ob, side, th in fins:
         # rowing: the fin swings out from the body and back once per swim cycle, the two sides half a stroke apart
         # (two strokes per cycle looked like a hummingbird's wings)
-        a = math.radians(28 + 18 * PECT * math.sin(ph + (0 if side < 0 else math.pi)))
+        a = math.radians(28 + 18 * PECT * math.sin(ph - 4.6 + (0 if side < 0 else math.pi)))     # (- 4.6: in step with the tail, as in the hover pictures)
+        if abs(STROKE) <= 1: a = math.radians(28 + 18 * PECT * STROKE * (1 if side < 0 else -1))
         if POSE:
             # turning: the fin on the inside of the turn flares out (brake and pivot), the outside one tucks in
             ins = (side == -TDIR)
@@ -187,6 +194,7 @@ scene.cycles.filter_width = 1.0   # sharper than the default 1.5 px pixel filter
 scene.render.film_transparent = True
 scene.render.resolution_x, scene.render.resolution_y = CW, CH; scene.render.resolution_percentage = 100
 scene.view_settings.view_transform = 'AgX'; scene.view_settings.look = 'AgX - Punchy'
+scene.view_settings.exposure = arg('--exposure', .3, float)   # a little bright: the TV darkens each fish to match the light where it is, and can't brighten
 scene.render.image_settings.file_format = 'PNG'; scene.render.image_settings.color_mode = 'RGBA'
 
 pose(PHASE)
