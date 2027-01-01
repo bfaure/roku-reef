@@ -21,6 +21,9 @@ MODE = arg('--mode', 'beauty')          # beauty | index | backdrop | cutouts (t
 BAKE = arg('--bake', '/tmp/anemone_bake')  # bake directory (selection.json in, renders out)
 SPRITES = arg('--sprites', '')            # directory: render single tentacles on transparent film instead of the bed
 NSPR = arg('--count', 24, int); SPR_RES = arg('--sprite-res', '360x560')
+FSTOP = arg('--fstop', .3, float)        # lens blur: in scene units the lens is tiny, so a visible blur needs a small number
+LINES = arg('--lines', .65, float)         # strength of the fine lengthwise lines (1: strong, the bulbs looked striped)
+VARY = arg('--vary', 1.0, float)          # how much tentacles differ in shape and colour (0: all alike)
 rnd = random.Random(SEED)
 
 # ---------------------------------------------------------------- clean scene
@@ -54,7 +57,7 @@ def make_tentacle(name, L, rs, rb, lean, lean_dir, org=None):
     lobes = [(k, org.uniform(-1, 1) * a, org.uniform(0, math.tau)) for k, a in ((2, .05), (3, .02), (4, .008))]
     lumps = [(org.uniform(2, 6), org.uniform(0, math.tau), org.uniform(.01, .03)) for _ in range(3)]
     sb, sp, sd = org.uniform(-.06, .06), org.uniform(0, math.tau), org.uniform(0, math.tau)   # S-bend
-    squash = org.uniform(.88, 1.12)            # bulb drawn out (>1) or squashed (<1) along its length
+    squash = org.uniform(.88, 1.12 + .35 * VARY)            # bulb drawn out (>1) or squashed (<1) along its length
     tilt = org.uniform(-.04, .04)              # bulb leaning off the stem axis
     bm = bmesh.new()
     s_layer = bm.verts.layers.float.new('s')
@@ -120,11 +123,16 @@ def tissue_material():
     # per-tentacle variation: some yellower, some deeper green
     info = N.new('ShaderNodeObjectInfo')
     hsv = N.new('ShaderNodeHueSaturation')
-    mr = N.new('ShaderNodeMapRange'); mr.inputs['To Min'].default_value = .47; mr.inputs['To Max'].default_value = .53
+    mr = N.new('ShaderNodeMapRange'); mr.inputs['To Min'].default_value = .5 - .03 - .035 * VARY; mr.inputs['To Max'].default_value = .53
     Lk.new(info.outputs['Random'], mr.inputs['Value']); Lk.new(mr.outputs['Result'], hsv.inputs['Hue'])
     mv = N.new('ShaderNodeMapRange'); mv.inputs['To Min'].default_value = .8; mv.inputs['To Max'].default_value = 1.2
     Lk.new(info.outputs['Random'], mv.inputs['Value']); Lk.new(mv.outputs['Result'], hsv.inputs['Value'])
     Lk.new(ramp.outputs['Color'], hsv.inputs['Color'])
+    # saturation varies independently of hue (a second random number from the first): some bulbs paler and olive-tan
+    r2 = N.new('ShaderNodeMath'); r2.operation = 'MULTIPLY'; r2.inputs[1].default_value = 7.31; Lk.new(info.outputs['Random'], r2.inputs[0])
+    r3 = N.new('ShaderNodeMath'); r3.operation = 'FRACT'; Lk.new(r2.outputs[0], r3.inputs[0])
+    ms = N.new('ShaderNodeMapRange'); ms.inputs['To Min'].default_value = 1 - .22 * VARY; ms.inputs['To Max'].default_value = 1.12
+    Lk.new(r3.outputs[0], ms.inputs['Value']); Lk.new(ms.outputs['Result'], hsv.inputs['Saturation'])
     # fine lengthwise ribs (bands around the circumference): a little darker in the grooves, and as bump
     uv = N.new('ShaderNodeTexCoord')
     sep = N.new('ShaderNodeSeparateXYZ'); Lk.new(uv.outputs['UV'], sep.inputs[0])
@@ -135,7 +143,7 @@ def tissue_material():
     Lk.new(wn.outputs['Fac'], wo.inputs[0]); Lk.new(sep.outputs['X'], wo.inputs[2])
     Lk.new(wo.outputs[0], mul.inputs[0])
     sn = N.new('ShaderNodeMath'); sn.operation = 'SINE'; Lk.new(mul.outputs[0], sn.inputs[0])
-    rib = N.new('ShaderNodeMapRange'); rib.inputs['From Min'].default_value = -1; rib.inputs['To Min'].default_value = .55
+    rib = N.new('ShaderNodeMapRange'); rib.inputs['From Min'].default_value = -1; rib.inputs['To Min'].default_value = 1 - .45 * LINES
     ribk = N.new('ShaderNodeMath'); ribk.operation = 'MULTIPLY'; Lk.new(sn.outputs[0], ribk.inputs[0])
     fade = N.new('ShaderNodeTexNoise'); fade.inputs['Scale'].default_value = 9; Lk.new(uv.outputs['UV'], fade.inputs['Vector'])
     fr = N.new('ShaderNodeMapRange'); fr.inputs['From Min'].default_value = .35; fr.inputs['From Max'].default_value = .65
@@ -148,7 +156,7 @@ def tissue_material():
     wv = N.new('ShaderNodeTexWave'); wv.wave_type = 'BANDS'; wv.bands_direction = 'X'
     wv.inputs['Scale'].default_value = 61; wv.inputs['Distortion'].default_value = 4; wv.inputs['Detail'].default_value = 2
     Lk.new(uv.outputs['UV'], wv.inputs['Vector'])
-    lr = N.new('ShaderNodeMapRange'); lr.inputs['From Min'].default_value = .8; lr.inputs['From Max'].default_value = 1.0; lr.inputs['To Max'].default_value = .28
+    lr = N.new('ShaderNodeMapRange'); lr.inputs['From Min'].default_value = .8; lr.inputs['From Max'].default_value = 1.0; lr.inputs['To Max'].default_value = .28 * (.4 + .6 * LINES)
     Lk.new(wv.outputs['Fac'], lr.inputs['Value'])
     bulbmask = N.new('ShaderNodeMapRange'); bulbmask.inputs['From Min'].default_value = .5; bulbmask.inputs['From Max'].default_value = .8
     Lk.new(attr.outputs['Fac'], bulbmask.inputs['Value'])
@@ -164,6 +172,17 @@ def tissue_material():
     rk2 = N.new('ShaderNodeMath'); rk2.operation = 'MULTIPLY'; Lk.new(rk.outputs[0], rk2.inputs[0]); Lk.new(bulbmask.outputs['Result'], rk2.inputs[1])
     glow = N.new('ShaderNodeMix'); glow.data_type = 'RGBA'; glow.blend_type = 'MIX'; glow.inputs[7].default_value = (.3, .72, .22, 1)
     Lk.new(rk2.outputs[0], glow.inputs['Factor']); Lk.new(pale.outputs[2], glow.inputs[6])
+    # the tip, as in real bubble-tips: a pale ring, then a soft pink-magenta end
+    tr_ = N.new('ShaderNodeValToRGB'); te = tr_.color_ramp; te.elements[0].position = .945; te.elements[0].color = (0, 0, 0, 1)
+    te.elements[1].position = .982; te.elements[1].color = (.3, .3, .3, 1)
+    Lk.new(attr.outputs['Fac'], tr_.inputs['Fac'])
+    ring = N.new('ShaderNodeMix'); ring.data_type = 'RGBA'; ring.inputs[7].default_value = (.42, .66, .34, 1)
+    Lk.new(tr_.outputs['Color'], ring.inputs['Factor']); Lk.new(glow.outputs[2], ring.inputs[6])
+    tp_ = N.new('ShaderNodeMapRange'); tp_.interpolation_type = 'SMOOTHSTEP'; tp_.inputs['From Min'].default_value = .981; tp_.inputs['From Max'].default_value = .997; tp_.inputs['To Max'].default_value = .85
+    Lk.new(attr.outputs['Fac'], tp_.inputs['Value'])
+    tipc = N.new('ShaderNodeMix'); tipc.data_type = 'RGBA'; tipc.inputs[7].default_value = (.42, .05, .17, 1)
+    Lk.new(tp_.outputs['Result'], tipc.inputs['Factor']); Lk.new(ring.outputs[2], tipc.inputs[6])
+    glow = tipc
     Lk.new(glow.outputs[2], bsdf.inputs['Base Color'])
     # a little of that glow as light of its own (light scattered out of the thin rim)
     em = N.new('ShaderNodeMath'); em.operation = 'MULTIPLY'; em.inputs[1].default_value = .3; Lk.new(rk2.outputs[0], em.inputs[0])
@@ -176,12 +195,12 @@ def tissue_material():
     # translucent tissue + a wet coat
     bsdf.inputs['Subsurface Weight'].default_value = 1.0
     bsdf.inputs['Subsurface Radius'].default_value = (.5, 1.0, .22)
-    bsdf.inputs['Subsurface Scale'].default_value = .5
+    bsdf.inputs['Subsurface Scale'].default_value = .65
     bsdf.inputs['Roughness'].default_value = .45
     bsdf.inputs['IOR'].default_value = 1.38
     bsdf.inputs['Specular IOR Level'].default_value = .2
-    bsdf.inputs['Coat Weight'].default_value = .18
-    bsdf.inputs['Coat Roughness'].default_value = .22
+    bsdf.inputs['Coat Weight'].default_value = .3
+    bsdf.inputs['Coat Roughness'].default_value = .16
     return m
 
 mat = tissue_material()
@@ -193,7 +212,7 @@ col = bpy.data.collections.new('tentacles'); scene.collection.children.link(col)
 if not SPRITES:
     variants = []
     for k in range(18):
-        L = rnd.uniform(1.5, 2.9); rs = rnd.uniform(.15, .2); rb = rnd.uniform(.44, .58)
+        L = rnd.uniform(1.5, 2.9); rs = rnd.uniform(.15, .2); rb = rnd.uniform(.44 - .12 * VARY, .58)
         variants.append((L, rs, rb))
     meshes = {}
     placed = []
@@ -217,6 +236,35 @@ if not SPRITES:
         ob = bpy.data.objects.new(f't{idx}', me); col.objects.link(ob); ob.pass_index = idx + 1
         ob.location = (x, y, z)
         ob.rotation_euler = (rnd.uniform(-.06, .06) - .1, rnd.uniform(-.06, .06), rnd.uniform(0, math.tau))
+
+    # no two tentacles through one another: bulbs that intersect have no front one (each is partly in front), so once they
+    # sway separately their depth looks swapped. Bulbs as upright ellipsoids, plus each stem where it passes another bulb;
+    # overlapping pairs slide apart a little at a time
+    import numpy as np
+    bpy.context.view_layer.update()
+    C_, R_, Hh, Bz = [], [], [], []
+    for ob in col.objects:
+        n_ = len(ob.data.vertices); co = np.empty(n_ * 3, np.float32); ob.data.vertices.foreach_get('co', co); co = co.reshape(-1, 3)
+        sv = np.empty(n_, np.float32); ob.data.attributes['s'].data.foreach_get('value', sv)
+        M_ = np.array(ob.matrix_world); w_ = co @ M_[:3, :3].T + M_[:3, 3]; b_ = w_[sv > .62]
+        lo, hi = b_.min(0), b_.max(0); C_.append((lo + hi) / 2); R_.append((hi - lo)[:2].mean() / 2); Hh.append((hi - lo)[2] / 2); Bz.append(M_[:3, 3])
+    C_, R_, Hh, Bz = map(np.array, (C_, R_, Hh, Bz)); C0 = C_.copy(); sh_ = np.zeros((len(C_), 2))
+    D2 = ((C_[:, None, :2] - C_[None, :, :2]) ** 2).sum(-1); I_, J_ = np.nonzero(np.triu(D2 < 3.0 ** 2, 1))
+    for it_ in range(400):
+        P = C_[:, :2] + sh_; v_ = P[J_] - P[I_]; dz = (C_[J_, 2] - C_[I_, 2]) / (Hh[I_] + Hh[J_]); h_ = np.hypot(v_[:, 0], v_[:, 1]) + 1e-6
+        need = (R_[I_] + R_[J_]) * np.sqrt(np.clip(1 - dz ** 2, 0, 1)) * 1.0
+        ov = np.clip(need - h_, 0, None); push = np.zeros_like(sh_); u_ = v_ / h_[:, None] * (ov * .3)[:, None]
+        np.add.at(push, I_, -u_); np.add.at(push, J_, u_); left = int((ov > .03).sum())
+        for a_, b_ in ((I_, J_), (J_, I_)):           # a's stem past b's bulb
+            t_ = (C_[b_, 2] - Bz[a_, 2]) / np.maximum(C_[a_, 2] - Bz[a_, 2], .1); ok = (C_[a_, 2] - C_[b_, 2] > .3 * (Hh[a_] + Hh[b_])) & (t_ > 0)
+            q_ = Bz[a_, :2] + (C_[a_, :2] - Bz[a_, :2]) * np.clip(t_, 0, 1)[:, None] + sh_[a_]; w_ = P[b_] - q_; k_ = np.hypot(w_[:, 0], w_[:, 1]) + 1e-6
+            os_ = np.where(ok, np.clip(R_[b_] + .19 - k_, 0, None), 0); u_ = w_ / k_[:, None] * (os_ * .3)[:, None]
+            np.add.at(push, b_, u_); np.add.at(push, a_, -u_); left += int((os_ > .03).sum())
+        sh_ += np.clip(push, -.08, .08)
+        if left == 0: break
+    for ob, s_ in zip(col.objects, sh_): ob.location.x += float(s_[0]); ob.location.y += float(s_[1])
+    bpy.context.view_layer.update()
+    print('separated tentacles:', it_ + 1, 'rounds,', left, 'overlaps left, moved on average', round(float(np.hypot(*sh_.T).mean()), 3))
 
     # the oral disc / column under the tentacles (only glimpsed in the deep gaps)
     bpy.ops.mesh.primitive_uv_sphere_add(radius=1, location=(cx, cy, -1.2), segments=64, ring_count=32)
@@ -247,7 +295,7 @@ cam.rotation_euler = (target - cam.location).to_track_quat('-Z', 'Y').to_euler()
 cam_data.lens = 50
 cam_data.dof.use_dof = True
 cam_data.dof.focus_distance = (target - cam.location).length - 1.0
-cam_data.dof.aperture_fstop = 3.2
+cam_data.dof.aperture_fstop = FSTOP
 
 world = bpy.data.worlds.new('water'); scene.world = world; world.use_nodes = True
 bg = world.node_tree.nodes['Background']; bg.inputs['Color'].default_value = (.001, .006, .004, 1); bg.inputs['Strength'].default_value = 1.0
@@ -333,6 +381,14 @@ elif MODE == 'index':
     scene.render.resolution_percentage = 100
     os.makedirs(BAKE, exist_ok=True)
     scene.render.filepath = os.path.join(BAKE, 'index.png'); bpy.ops.render.render(write_still=True)
+    # the same view as distance from the camera (16-bit, 5..40 units): which of two touching tentacles is really in front
+    dm_ = bpy.data.materials.new('depth'); dm_.use_nodes = True; N = dm_.node_tree.nodes; Lk = dm_.node_tree.links; N.clear()
+    o_ = N.new('ShaderNodeOutputMaterial'); em = N.new('ShaderNodeEmission'); cd_ = N.new('ShaderNodeCameraData')
+    mr_ = N.new('ShaderNodeMapRange'); mr_.inputs['From Min'].default_value = 5; mr_.inputs['From Max'].default_value = 40
+    Lk.new(cd_.outputs['View Distance'], mr_.inputs['Value']); Lk.new(mr_.outputs['Result'], em.inputs['Color']); Lk.new(em.outputs[0], o_.inputs['Surface'])
+    for ob in col.objects: ob.data.materials[0] = dm_
+    scene.render.image_settings.color_mode = 'BW'; scene.render.image_settings.color_depth = '16'
+    scene.render.filepath = os.path.join(BAKE, 'depth.png'); bpy.ops.render.render(write_still=True)
     # each tentacle's screen geometry: base (the sway pivot), bulb centre, distance from the camera
     W_, H_ = scene.render.resolution_x, scene.render.resolution_y
     info = {}

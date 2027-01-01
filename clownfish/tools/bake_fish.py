@@ -2,17 +2,20 @@
 # views into sheets, replacing the fish in clownfish/roku/images/meta.json:
 #   swimming      12 headings x 16 tail-beat frames                       (--headings, --frames, --cell 290x262)
 #   turn poses    C wind-up / M mid-whip / S power stroke x 2 directions x 64 angles  (--turn-headings, --turn-cell)
-#   hover/rowing  12 headings x 10 frames of pectoral sculling           (--hover-frames, --hover-cell)
+#   hover/rowing  12 headings x 12 even steps of one stroke, played back and forth  (--hover-frames, --hover-cell)
+# One Blender at a time, at low priority (several at once starved the screen of the GPU and crashed the Mac). Renders are
+# kept in clownfish/blender/bake/fish, and a bake that was interrupted carries on where it stopped; --fresh starts over
+# (needed after changing the model)
 #   turn entry    3 part-curled C poses and 2 part-relaxed S poses at the 12 headings
 #   python3 clownfish/tools/bake_fish.py [--samples 96] [--swim-only | --turn-only | --hover-only | --ends-only | --pack-only]
-# (the --*-only flags re-render one group and re-pack, keeping the other renders in /tmp/clownfish_bake)
+# (the --*-only flags do one group and re-pack, keeping the other renders)
 # Each view is cropped to its content; all views share the fish's centre as anchor (ax, ay), so the TV can cross-fade
 # any two of them without the fish jumping. Sheets are at most 1920x1080 (the screen size: larger textures may be
 # scaled down on some Rokus).
 import os, sys, json, subprocess, shutil
 from PIL import Image
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-IMG = os.path.join(ROOT, 'roku', 'images'); TMP = '/tmp/clownfish_bake'
+IMG = os.path.join(ROOT, 'roku', 'images'); TMP = os.path.join(ROOT, 'blender', 'bake', 'fish')
 BLENDER = '/Applications/Blender.app/Contents/MacOS/Blender'
 def opt(name, default): return sys.argv[sys.argv.index(name) + 1] if name in sys.argv else default
 NH, NF = int(opt('--headings', 12)), int(opt('--frames', 16)); CELL = opt('--cell', '290x262'); SAMPLES = opt('--samples', 96)
@@ -20,7 +23,7 @@ BEND = .5   # the turn poses: body curved into a C, one each way
 NT, TCELL = int(opt('--turn-headings', 64)), opt('--turn-cell', '166x176')   # turn poses every 5.6 degrees (~34 a second at turning speed)
 # hover: a fish holding still makes small, quick tail movements and sculls with its pectorals (slow-motion swimming
 # showed only ~12 tail positions a second): its own cycle, small tail amplitude, stronger fin strokes
-NHF, HCELL, HAMP, HPECT = int(opt('--hover-frames', 10)), opt('--hover-cell', '222x200'), .025, 1.25
+NHF, HCELL, HAMP, HPECT = int(opt('--hover-frames', 12)), opt('--hover-cell', '250x226'), .035, 1.25
 HW, HH = [int(v) for v in HCELL.split('x')]
 POSES = ('C', 'M', 'S')   # wind-up, mid-whip, power stroke
 # where the tail is in its swing for each pose (swim cycle phase, 0..1), so each pose continues the swim pose it comes
@@ -32,7 +35,7 @@ TILT = float(opt('--tilt', 0))   # the most the TV tilts a fish (rad); sheet gap
 CW, CH = [int(v) for v in CELL.split('x')]
 heads = ','.join(str(round(h * 360 / NH, 3)) for h in range(NH))
 PARTIAL = any(a in sys.argv for a in ('--pack-only', '--turn-only', '--swim-only', '--hover-only', '--ends-only'))   # keep earlier renders
-if not PARTIAL:
+if '--fresh' in sys.argv and not PARTIAL:
   shutil.rmtree(TMP, ignore_errors=True)
 os.makedirs(TMP, exist_ok=True)
 theads = ','.join(str(round(h * 360 / NT, 3)) for h in range(NT))
@@ -43,7 +46,7 @@ if '--pack-only' not in sys.argv and '--swim-only' not in sys.argv and '--hover-
     # the two phases of a turn (C wind-up, S power stroke), each for both turn directions
     runs += [(f't{st}{k}', ['--headings', theads, '--cell', TCELL, '--phase', str(PH[(st, d)]), '--pose', st, '--dir', str(d)]) for st in POSES for k, d in ((0, -1), (1, 1))]
 if '--pack-only' not in sys.argv and '--turn-only' not in sys.argv and '--swim-only' not in sys.argv:
-    runs += [(f'v{g:02d}', ['--headings', heads, '--cell', HCELL, '--phase', str(g / NHF), '--amp', str(HAMP), '--pect', str(HPECT)]) for g in range(NHF)]
+    runs += [(f'v{g:02d}', ['--headings', heads, '--cell', HCELL, '--stroke', str(round(-1 + 2 * g / (NHF - 1), 4)), '--amp', str(HAMP), '--pect', str(HPECT)]) for g in range(NHF)]
 # going into and out of a turn: in-between poses at the swimming headings only (turns start and end on them):
 # entry: a quarter, half and three-quarter C; exit: two-thirds and one-third S
 ENTRY, EXIT = (.3, .55, .8), (.66, .33)
@@ -52,12 +55,20 @@ if '--pack-only' not in sys.argv and '--turn-only' not in sys.argv and '--swim-o
     runs += [(f'x{st}{k}', ['--headings', heads, '--cell', TCELL, '--phase', str(PH[('S', d)]), '--pose', 'S', '--dir', str(d), '--curl', str(c)]) for st, c in enumerate(EXIT) for k, d in ((0, -1), (1, 1))]
 if '--ends-only' in sys.argv: runs = [(f'e{st}{k}', ['--headings', heads, '--cell', TCELL, '--phase', str(PH[('C', d)]), '--pose', 'C', '--dir', str(d), '--curl', str(c)]) for st, c in enumerate(ENTRY) for k, d in ((0, -1), (1, 1))] + [(f'x{st}{k}', ['--headings', heads, '--cell', TCELL, '--phase', str(PH[('S', d)]), '--pose', 'S', '--dir', str(d), '--curl', str(c)]) for st, c in enumerate(EXIT) for k, d in ((0, -1), (1, 1))]
 if '--hover-only' in sys.argv: runs = [r for r in runs if r[0].startswith('v')]
-for tag, extra in runs:
+def power_ok():
+    """False on battery below 40%: a bake is a long, heavy GPU job"""
+    o = subprocess.run(['pmset', '-g', 'batt'], capture_output=True, text=True).stdout; import re
+    m = re.search(r'(\d+)%', o); return 'AC Power' in o or not m or int(m.group(1)) >= 40
+def render(run):
     # one Blender run per swim frame (or turn pose) renders all the headings for it
-    subprocess.run([BLENDER, '-b', '-P', os.path.join(ROOT, 'blender', 'fish_model.py'), '--', '--out', f'{TMP}/{tag}.png',
+    tag, extra = run; done = f'{TMP}/{tag}.done'
+    if os.path.exists(done): return
+    if not power_ok(): sys.exit('battery low: plug in and run this again (it carries on from here)')
+    subprocess.run(['nice', '-n', '15', BLENDER, '-b', '-P', os.path.join(ROOT, 'blender', 'fish_model.py'), '--', '--out', f'{TMP}/{tag}.png',
                     '--samples', str(SAMPLES), *extra],
                    check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    print(f'{tag} rendered', flush=True)
+    open(done, 'w').close(); print(f'{tag} rendered', flush=True)
+for r_ in runs: render(r_)
 # pack: cell order = heading * NF + frame (what ClownScene.brs expects)
 views = []
 # order: swim frames (heading * NF + frame), then the turn poses (NH * NF + (pose * 2 + side) * NT + turn heading;
@@ -100,7 +111,7 @@ for vi in order:
     if Y + h + G > SH: new_sheet()
     cur.paste(im, (X, Y)); cells[vi] = [len(sheets) - 1, X, Y, w, h, ax, ay]; X += w + 2 * G; rowH = max(rowH, h)
 for f in os.listdir(IMG):
-    if f.startswith('fish_'): os.remove(os.path.join(IMG, f))
+    if f.startswith('fish_') and f != 'fish_shadow.png': os.remove(os.path.join(IMG, f))
 sheet_meta = []
 for i, sh in enumerate(sheets):
     bb = sh.getbbox(); hh = min(SH, (bb[3] if bb else 4) + G); sh = sh.crop((0, 0, SW, hh))
